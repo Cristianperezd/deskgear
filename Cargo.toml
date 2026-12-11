@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/logitech-centurion", "crates/mchose-hid", "apps/battery-tray"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/Cristianperezd/deskgear"
