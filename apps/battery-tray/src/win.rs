@@ -50,6 +50,24 @@ pub fn set_autostart(on: bool) {
     }
 }
 
+fn settings_path() -> Option<std::path::PathBuf> {
+    Some(std::env::current_exe().ok()?.with_file_name("settings.txt"))
+}
+
+/// Daily update check, on unless `check_updates=false` is in `settings.txt` next to the exe.
+pub fn update_check_enabled() -> bool {
+    let text = settings_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    !text.lines().any(|l| l.replace(' ', "") == "check_updates=false")
+}
+
+pub fn set_update_check(on: bool) {
+    let Some(path) = settings_path() else { return };
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut out: String = old.lines().filter(|l| !l.replace(' ', "").starts_with("check_updates=")).map(|l| format!("{l}\n")).collect();
+    out += &format!("check_updates={on}\n");
+    let _ = std::fs::write(path, out);
+}
+
 /// Builds an HICON from straight-alpha BGRA pixels.
 pub fn make_icon(bgra: &[u8], size: u32) -> HICON {
     unsafe {

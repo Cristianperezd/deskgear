@@ -5,11 +5,13 @@ use crate::bluetooth;
 use crate::devices::{Reading, Shared};
 use crate::icon::{self, Kind, LOW};
 use crate::mic::MicState;
+use crate::update::{self, format_version, Release};
 use crate::win::{self, fill, wide};
 use ab_glyph::FontVec;
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -22,6 +24,24 @@ const TIMER_FAST: usize = 2; // microphone mute
 const ID_REFRESH: i32 = 1;
 const ID_STARTUP: i32 = 2;
 const ID_EXIT: i32 = 3;
+const ID_UPDATE: i32 = 4;
+const ID_NOTES: i32 = 5;
+const ID_CHECK: i32 = 6;
+const ID_AUTO_CHECK: i32 = 7;
+
+/// Posted by the update thread: check finished (`wparam` 1 = asked from the menu).
+const WM_UPDATE_CHECKED: u32 = WM_APP + 2;
+/// Posted by the update thread: the new exe is in place (`wparam` 1) or the update failed (0).
+const WM_UPDATE_DONE: u32 = WM_APP + 3;
+const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
+
+const REPO: &str = "Cristianperezd/deskgear";
+const EXE_ASSET: &str = "deskgear-battery.exe";
+const FIRST_CHECK_AFTER: Duration = Duration::from_secs(15);
+const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Single-instance mutex, released right before an update starts the new version.
+pub static SINGLE_INSTANCE: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(null_mut());
 
 const HEADSET: usize = 0;
 const MOUSE: usize = 1;
@@ -57,6 +77,19 @@ struct App {
     tick: u32,
     light: bool,
     size: u32,
+    updates: Updates,
+}
+
+/// State of the update check, shared with its background thread.
+struct Updates {
+    available: Arc<Mutex<Option<Release>>>,
+    /// Error of the last manual check or update, shown in a balloon.
+    error: Arc<Mutex<Option<String>>>,
+    busy: Arc<AtomicBool>,
+    auto: bool,
+    next_auto: Instant,
+    /// Newest version a balloon was already shown for, so it's announced once.
+    announced: Option<update::Version>,
 }
 
 pub fn run(shared: Arc<Shared>, mic: Arc<Mutex<MicState>>) {
@@ -83,6 +116,14 @@ pub fn run(shared: Arc<Shared>, mic: Arc<Mutex<MicState>>) {
             tick: 0,
             light: win::taskbar_is_light(),
             size: icon_size(),
+            updates: Updates {
+                available: Arc::new(Mutex::new(None)),
+                error: Arc::new(Mutex::new(None)),
+                busy: Arc::new(AtomicBool::new(false)),
+                auto: win::update_check_enabled(),
+                next_auto: Instant::now() + FIRST_CHECK_AFTER,
+                announced: None,
+            },
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
         SetTimer(hwnd, TIMER_SLOW, 1000, None);
@@ -116,9 +157,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 WM_LBUTTONUP => {
                     with_app(|a| a.refresh());
                 }
+                NIN_BALLOONUSERCLICK => {
+                    if let Some(Some(r)) = with_app(|a| a.updates.available.lock().unwrap().clone()) {
+                        confirm_update(hwnd, r);
+                    }
+                }
                 WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd),
                 _ => {}
             }
+            0
+        }
+        WM_UPDATE_CHECKED => {
+            with_app(|a| a.on_update_checked(wp == 1));
+            0
+        }
+        WM_UPDATE_DONE => {
+            if wp == 1 {
+                restart();
+            }
+            with_app(|a| {
+                let e = a.updates.error.lock().unwrap().take().unwrap_or_default();
+                a.balloon("Update failed", &e, false);
+            });
             0
         }
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
@@ -189,9 +249,21 @@ unsafe fn show_menu(hwnd: HWND) {
         AppendMenuW(m, MF_STRING | MF_DISABLED, 0, wide(l).as_ptr());
     }
     AppendMenuW(m, MF_SEPARATOR, 0, null());
+    let (available, auto, busy) =
+        with_app(|a| (a.updates.available.lock().unwrap().clone(), a.updates.auto, a.updates.busy.load(Ordering::Relaxed))).unwrap_or((None, false, false));
+    if let Some(r) = &available {
+        let v = format_version(r.version);
+        AppendMenuW(m, MF_STRING, ID_UPDATE as usize, wide(&format!("Update to {v}")).as_ptr());
+        AppendMenuW(m, MF_STRING, ID_NOTES as usize, wide(&format!("What's new in {v}")).as_ptr());
+        AppendMenuW(m, MF_SEPARATOR, 0, null());
+    }
     AppendMenuW(m, MF_STRING, ID_REFRESH as usize, wide("Refresh now").as_ptr());
     let check = if win::autostart_enabled() { MF_CHECKED } else { MF_UNCHECKED };
     AppendMenuW(m, MF_STRING | check, ID_STARTUP as usize, wide("Start with Windows").as_ptr());
+    let check_label = format!("Check for updates now (v{})", env!("CARGO_PKG_VERSION"));
+    AppendMenuW(m, MF_STRING | if busy { MF_GRAYED } else { 0 }, ID_CHECK as usize, wide(&check_label).as_ptr());
+    let auto_flag = if auto { MF_CHECKED } else { MF_UNCHECKED };
+    AppendMenuW(m, MF_STRING | auto_flag, ID_AUTO_CHECK as usize, wide("Check for updates daily").as_ptr());
     AppendMenuW(m, MF_STRING, ID_EXIT as usize, wide("Exit").as_ptr());
 
     let mut pt: POINT = std::mem::zeroed();
@@ -206,6 +278,25 @@ unsafe fn show_menu(hwnd: HWND) {
             with_app(|a| a.refresh());
         }
         ID_STARTUP => win::set_autostart(!win::autostart_enabled()),
+        ID_UPDATE => {
+            if let Some(r) = available {
+                confirm_update(hwnd, r);
+            }
+        }
+        ID_NOTES => {
+            if let Some(r) = available {
+                let _ = std::process::Command::new("explorer").arg(r.page_url()).spawn();
+            }
+        }
+        ID_CHECK => {
+            with_app(|a| a.check_updates(true));
+        }
+        ID_AUTO_CHECK => {
+            with_app(|a| {
+                a.updates.auto = !a.updates.auto;
+                win::set_update_check(a.updates.auto);
+            });
+        }
         ID_EXIT => {
             with_app(|a| a.remove_all());
             std::process::exit(0);
@@ -217,6 +308,10 @@ unsafe fn show_menu(hwnd: HWND) {
 impl App {
     fn on_timer(&mut self) {
         self.tick += 1;
+        if self.updates.auto && Instant::now() >= self.updates.next_auto {
+            self.updates.next_auto = Instant::now() + CHECK_EVERY;
+            self.check_updates(false);
+        }
         if self.tick.is_multiple_of(30) {
             self.bt = bluetooth::read();
         }
@@ -355,6 +450,54 @@ impl App {
         slot.shown = Some(key);
     }
 
+    /// Looks for a newer release on a background thread; the result comes back as
+    /// `WM_UPDATE_CHECKED`.
+    fn check_updates(&mut self, manual: bool) {
+        if self.updates.busy.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (available, error, busy) = (self.updates.available.clone(), self.updates.error.clone(), self.updates.busy.clone());
+        let hwnd = self.hwnd as isize;
+        std::thread::spawn(move || {
+            match update::check(REPO) {
+                Ok(r) => *available.lock().unwrap() = r,
+                Err(e) => *error.lock().unwrap() = Some(e),
+            }
+            busy.store(false, Ordering::Relaxed);
+            unsafe { PostMessageW(hwnd as HWND, WM_UPDATE_CHECKED, manual as usize, 0) };
+        });
+    }
+
+    fn on_update_checked(&mut self, manual: bool) {
+        let error = self.updates.error.lock().unwrap().take();
+        let available = self.updates.available.lock().unwrap().clone();
+        match (available, error) {
+            (_, Some(e)) if manual => self.balloon("Could not check for updates", &e, false),
+            (Some(r), _) if manual || self.updates.announced != Some(r.version) => {
+                self.updates.announced = Some(r.version);
+                let text = format!("Version {} is available. Click here, or use the menu, to update.", format_version(r.version));
+                self.balloon("deskgear update", &text, true);
+            }
+            (None, None) if manual => {
+                let text = format!("deskgear {} is the latest version.", env!("CARGO_PKG_VERSION"));
+                self.balloon("Up to date", &text, true);
+            }
+            _ => {}
+        }
+    }
+
+    /// Shows a notification on the first visible icon (there must be one to anchor it).
+    fn balloon(&mut self, title: &str, text: &str, info: bool) {
+        let hwnd = self.hwnd;
+        let Some(slot) = self.slots.iter().find(|s| s.added) else { return };
+        let mut b = base_nid(hwnd, slot.id);
+        b.uFlags = NIF_INFO;
+        b.dwInfoFlags = if info { NIIF_INFO } else { NIIF_WARNING };
+        fill(&mut b.szInfoTitle, title);
+        fill(&mut b.szInfo, text);
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &b) };
+    }
+
     fn remove_all(&mut self) {
         for s in &self.slots {
             if s.added {
@@ -371,4 +514,48 @@ fn base_nid(hwnd: HWND, id: u32) -> NOTIFYICONDATAW {
     nid.hWnd = hwnd;
     nid.uID = id;
     nid
+}
+
+/// Asks before updating, then downloads and swaps the exe on a background thread; the result
+/// comes back as `WM_UPDATE_DONE`.
+fn confirm_update(hwnd: HWND, r: Release) {
+    let busy = with_app(|a| a.updates.busy.clone());
+    let Some(busy) = busy else { return };
+    let text = format!(
+        "Update deskgear from {} to {}?\n\nThe new version is downloaded from GitHub, checked against its published checksum, and the app restarts. Your settings and learned battery rates are kept.",
+        env!("CARGO_PKG_VERSION"),
+        format_version(r.version)
+    );
+    let answer = unsafe { MessageBoxW(hwnd, wide(&text).as_ptr(), wide("deskgear update").as_ptr(), MB_YESNO | MB_ICONQUESTION) };
+    if answer != IDYES || busy.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let error = with_app(|a| a.updates.error.clone());
+    let Some(error) = error else { return };
+    let hwnd = hwnd as isize;
+    std::thread::spawn(move || {
+        let result = r.download_verified(EXE_ASSET).and_then(|bytes| update::replace_running_exe(&bytes));
+        let ok = match result {
+            Ok(_) => true,
+            Err(e) => {
+                *error.lock().unwrap() = Some(e);
+                busy.store(false, Ordering::Relaxed);
+                false
+            }
+        };
+        unsafe { PostMessageW(hwnd as HWND, WM_UPDATE_DONE, ok as usize, 0) };
+    });
+}
+
+/// Hands over to the freshly installed exe: icons removed, single-instance mutex released.
+fn restart() -> ! {
+    with_app(|a| a.remove_all());
+    let mutex = SINGLE_INSTANCE.swap(null_mut(), Ordering::Relaxed);
+    if !mutex.is_null() {
+        unsafe { CloseHandle(mutex) };
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).spawn();
+    }
+    std::process::exit(0);
 }
