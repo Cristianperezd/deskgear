@@ -25,7 +25,9 @@ No G HUB, no vendor app. It talks to the devices directly.
 - 🎧 **Headset icon:** the percentage with a level bar underneath.
 - 🖱️ **Mouse icon:** the percentage with a level bar on the right, so you can tell them apart at a glance.
 - 🎙️ **Mic mute indicator:** a red icon while your headset mic is muted, including your headset's own mute button, which Windows normally can't see.
-- 🔵 **Charging:** the bar turns blue, including on a charging dock.
+- 🔵 **Charging:** the bar turns blue, including on a charging dock. The headset shows ⚡ instead of a number, because its own figure is inflated while plugged in.
+- 📉 **Honest numbers:** small voltage upticks are ignored, so the level only goes down while in use. After unplugging the headset, the number stays faded until it settles at its real value.
+- ⏱️ **Time left from your usage:** the tooltip starts with the rated battery life, then learns how fast *your* battery actually drains.
 - 🔔 **Low battery:** one notification when a device drops to 15%.
 - 🌗 **Follows your taskbar theme,** light or dark.
 - 🪶 **Tiny:** one ~400 KB native exe using about 3 MB of memory. No services, no runtime.
@@ -37,7 +39,7 @@ No G HUB, no vendor app. It talks to the devices directly.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/states-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/states-light.png">
-  <img alt="Icon states for headset and mouse: full, good, medium, low, charging, last reading, off" src="docs/images/states-dark.png">
+  <img alt="Icon states for headset and mouse: full, good, medium, low, charging, settling, last reading, off" src="docs/images/states-dark.png">
 </picture>
 
 | Bar | Meaning |
@@ -45,7 +47,8 @@ No G HUB, no vendor app. It talks to the devices directly.
 | 🟩 Green | above 50% |
 | 🟨 Amber | 16–50% |
 | 🟥 Red | 15% or less (the number turns red too) |
-| 🟦 Blue | charging |
+| 🟦 Blue | charging (the headset shows ⚡ instead of a number) |
+| faded number | headset just unplugged, the value is still settling |
 | ⬜ Grey | no answer for a long time, so this is the last reading |
 | `–` | device off, or no reading yet |
 
@@ -107,6 +110,16 @@ powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
 <br>
 
 No. The headset reports its own estimate based on voltage, and the charger raises the voltage. While plugged in the number can stall, then jump up and reach 100% early. After unplugging, it settles to the real value within a few minutes. In one test it read 100% while charging and settled at 86%.
+
+That's why deskgear shows ⚡ instead of the headset's number while it charges, and a faded number for the first minutes after unplugging. It turns solid once the value stops dropping, after 3 to 15 minutes.
+</details>
+
+<details>
+<summary><b>How is "time left" calculated?</b></summary>
+
+<br>
+
+At first it uses the rated battery life (50 h for the PRO X 2). As you use the device, deskgear measures how fast the percentage actually drops. It only counts steady use, never charging, settling or time the device was off. After a few hours of use the tooltip switches to that rate and says *from your usage*. The rate is kept in `%LOCALAPPDATA%\deskgear\learned.txt` and survives restarts. Delete that file to start over. The mouse has no rated figure, so its time left only appears once it has been learned.
 </details>
 
 <details>
@@ -139,7 +152,7 @@ Every request deskgear sends is a read. It never writes settings such as DPI, si
 <br>
 
 - `deskgear-battery.exe --test C:\some\folder` writes `status.txt` (what was detected) and `icons.bmp` (an icon preview) to that folder.
-- While running, the app logs mouse battery changes to `%LOCALAPPDATA%\deskgear\log.txt`.
+- While running, the app logs mouse battery changes, headset settling and mic mute changes to `%LOCALAPPDATA%\deskgear\log.txt`.
 </details>
 
 ## For developers

@@ -1,6 +1,7 @@
 //! deskgear-battery: headset and mouse battery levels in the Windows taskbar.
 #![windows_subsystem = "windows"]
 
+mod battery;
 mod bluetooth;
 mod devices;
 mod icon;
@@ -42,6 +43,7 @@ fn export_icons(dir: &std::path::Path, size: u32) {
     use devices::Reading;
     use icon::Kind;
     let font = icon::load_font();
+    let icon_font = icon::load_icon_font();
     let r = |p: Option<u8>, charging, stale| Reading { percent: p, charging, stale, ..Default::default() };
     let states = [
         ("full", r(Some(100), false, false)),
@@ -49,18 +51,20 @@ fn export_icons(dir: &std::path::Path, size: u32) {
         ("mid", r(Some(42), false, false)),
         ("low", r(Some(9), false, false)),
         ("charging", r(Some(51), true, false)),
+        ("settling", Reading { settling: true, ..r(Some(91), false, false) }),
         ("stale", r(Some(63), false, true)),
         ("off", r(None, false, false)),
     ];
     for (kind, kname) in [(Kind::Headset, "headset"), (Kind::Mouse, "mouse")] {
         for (light, theme) in [(false, "dark"), (true, "light")] {
             for (sname, s) in &states {
-                let px = icon::render(font.as_ref(), s, kind, light, size);
+                // The headset's own figure is inflated while charging, so it shows a bolt.
+                let s = Reading { bolt: kind == Kind::Headset && s.charging, ..s.clone() };
+                let px = icon::render(font.as_ref(), &s, kind, light, size);
                 let _ = std::fs::write(dir.join(format!("{kname}_{theme}_{sname}.bgra")), px);
             }
         }
     }
-    let icon_font = icon::load_icon_font();
     for (light, theme) in [(false, "dark"), (true, "light")] {
         for (muted, sname) in [(false, "live"), (true, "muted")] {
             let px = icon::render_mic(icon_font.as_ref(), font.as_ref(), muted, light, size);
@@ -102,6 +106,8 @@ fn self_test(dir: &std::path::Path) {
         m.clone(),
         r(Some(100), false, false),
         r(Some(42), true, false),
+        Reading { bolt: true, ..r(Some(100), true, false) },
+        Reading { settling: true, ..r(Some(91), false, false) },
         r(Some(9), false, false),
         r(Some(63), false, true),
         r(None, false, false),

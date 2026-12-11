@@ -62,6 +62,13 @@ An error reply looks like `51 0A 00 03 10 00 05 00 FF <idx> <fn|sw> <code>`.
 
 The percentage is the headset's own estimate based on voltage, and it reads high while charging. In one session it showed 34% for a while after being plugged in, then climbed to 100% within about 5 minutes. After unplugging it read 100 → 97 → 92 → 88 → 86% over 5 minutes, then held at 86%.
 
+How the tray app handles this (`apps/battery-tray/src/battery.rs`):
+
+- **While charging,** it shows ⚡ instead of the reported figure.
+- **After unplugging,** it polls every 20 s and marks the value as *settling* (faded). Settling ends once the value has held for 2 minutes, but no earlier than 3 minutes after unplugging, and after 15 minutes at the latest.
+- **While discharging,** the shown value never rises. A rise is only believed when it is at least 5 points and seen 3 times in a row.
+- **Time left** comes from the observed drop over continuous use. A pair of readings more than 3 minutes apart (10 minutes for the mouse) doesn't count. Roughly the last 60 h of use is kept. The rated 50 h is used until at least 8 points of drop over 2 h have been seen.
+
 ---
 
 ## MCHOSE wireless mice (`0x11` protocol)

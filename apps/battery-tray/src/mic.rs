@@ -82,8 +82,16 @@ unsafe fn run(state: &Mutex<MicState>) {
 /// Watches one endpoint until it errors (unplugged) or it's time to look for a better one.
 unsafe fn monitor(ep: &Endpoint, state: &Mutex<MicState>) -> windows::core::Result<()> {
     let started = Instant::now();
-    let mut last_signal = Instant::now();
-    let mut in_use = false;
+    // We come back here every RESCAN_EVERY; carry the state over so a muted mic doesn't
+    // flash "live" for a moment on each rescan.
+    let prev = state.lock().unwrap().clone();
+    let same = prev.present && prev.name == ep.name;
+    let mut in_use = same && prev.in_use;
+    let mut last_signal = if same && prev.muted && !prev.windows_muted {
+        started.checked_sub(MUTED_AFTER).unwrap_or(started)
+    } else {
+        started
+    };
     let mut sessions_checked: Option<Instant> = None;
     while started.elapsed() < RESCAN_EVERY {
         let now = Instant::now();

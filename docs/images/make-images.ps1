@@ -138,7 +138,7 @@ function Make-Menu($theme) {
 # ---------------------------------------------------------------- states table
 function Make-States($theme) {
     $t = $themes[$theme]
-    $cols = @(@('full', 'Full'), @('good', 'Good'), @('mid', 'Medium'), @('low', 'Low'), @('charging', 'Charging'), @('stale', 'Last reading'), @('off', 'Off / no data'))
+    $cols = @(@('full', 'Full'), @('good', 'Good'), @('mid', 'Medium'), @('low', 'Low'), @('charging', 'Charging'), @('settling', 'Settling'), @('stale', 'Last reading'), @('off', 'Off / no data'))
     $labelW = 90 * $S; $cellW = 74 * $S; $rowH = 40 * $S; $headH = 26 * $S
     $w = $labelW + $cols.Count * $cellW + 8 * $S; $h = $headH + 2 * $rowH + 8 * $S
     $bmp, $g = New-Canvas $w $h $t.bar

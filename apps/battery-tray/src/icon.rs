@@ -129,6 +129,7 @@ pub fn render(font: Option<&FontVec>, r: &Reading, kind: Kind, light: bool, size
 
     let (text, color) = match r.percent {
         None => ("–".to_string(), [140, 140, 140]),
+        Some(_) if r.bolt => (String::new(), fg),
         Some(p) => {
             let c = if r.stale {
                 [140, 140, 140]
@@ -146,11 +147,17 @@ pub fn render(font: Option<&FontVec>, r: &Reading, kind: Kind, light: bool, size
         Kind::Headset => (0.0, 0.0, sz, sz - thick - 1.0),
         Kind::Mouse => (0.0, 0.0, sz - thick - 1.0, sz),
     };
-    if let Some(font) = font {
-        let cov = text_coverage(font, &text, text_area, s);
+    let cov = if r.bolt && r.percent.is_some() {
+        Some(bolt_coverage(text_area, s))
+    } else {
+        font.map(|f| text_coverage(f, &text, text_area, s))
+    };
+    if let Some(cov) = cov {
+        // Still settling after unplugging: a faded number says "not final yet".
+        let alpha = if r.settling && !r.stale { 0.5 } else { 1.0 };
         for (i, a) in cov.iter().enumerate() {
             if *a > 0.0 {
-                put(&mut px, i, color, (a.min(1.0) * 255.0) as u8);
+                put(&mut px, i, color, (a.min(1.0) * alpha * 255.0) as u8);
             }
         }
     }
@@ -185,6 +192,42 @@ pub fn render(font: Option<&FontVec>, r: &Reading, kind: Kind, light: bool, size
         }
     }
     px
+}
+
+/// A filled lightning bolt centred in `area`, anti-aliased by 4x4 supersampling.
+fn bolt_coverage(area: (f32, f32, f32, f32), size: usize) -> Vec<f32> {
+    const BOLT: [(f32, f32); 7] = [(0.45, 0.0), (0.86, 0.0), (0.60, 0.40), (0.90, 0.40), (0.28, 1.0), (0.44, 0.55), (0.12, 0.55)];
+    let (ax, ay, aw, ah) = area;
+    let h = ah.min(aw / 0.8) * 0.92;
+    let w = h * 0.8;
+    let (ox, oy) = (ax + (aw - w) / 2.0, ay + (ah - h) / 2.0);
+    let pts: Vec<(f32, f32)> = BOLT.iter().map(|(x, y)| (ox + x * w, oy + y * h)).collect();
+    let inside = |x: f32, y: f32| {
+        let mut c = false;
+        for i in 0..pts.len() {
+            let (x0, y0) = pts[i];
+            let (x1, y1) = pts[(i + 1) % pts.len()];
+            if (y0 > y) != (y1 > y) && x < x0 + (y - y0) * (x1 - x0) / (y1 - y0) {
+                c = !c;
+            }
+        }
+        c
+    };
+    let mut cov = vec![0f32; size * size];
+    for py in 0..size {
+        for px in 0..size {
+            let mut n = 0;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    if inside(px as f32 + (sx as f32 + 0.5) / 4.0, py as f32 + (sy as f32 + 0.5) / 4.0) {
+                        n += 1;
+                    }
+                }
+            }
+            cov[py * size + px] = n as f32 / 16.0;
+        }
+    }
+    cov
 }
 
 fn put(px: &mut [u8], i: usize, rgb: [u8; 3], a: u8) {

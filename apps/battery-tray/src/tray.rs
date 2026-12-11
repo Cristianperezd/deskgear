@@ -138,18 +138,34 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 fn describe(r: &Reading) -> String {
     match r.percent {
+        Some(p) if r.bolt => format!("{}: charging (reads {}%, too high while plugged in)", r.name, p),
         Some(p) => {
             let mut s = format!("{}: {}%", r.name, p);
             if r.charging {
                 s += " (charging)";
             } else if r.stale {
                 s += &format!(" ({})", r.status);
-            } else if let Some(h) = r.rated_hours {
-                s += &format!(", ~{} h left", p as u32 * h / 100);
+            } else if r.settling {
+                s += ", settling after unplugging";
+            } else if let Some((h, learned)) = r.hours_left {
+                s += &format!(", ~{} left", hours(h));
+                if learned {
+                    s += " (from your usage)";
+                }
             }
             s
         }
         None => format!("{}: {}", r.name, r.status),
+    }
+}
+
+fn hours(h: f32) -> String {
+    if h < 1.0 {
+        format!("{} min", ((h * 60.0).round() as u32).max(1))
+    } else if h < 10.0 {
+        format!("{:.1} h", h)
+    } else {
+        format!("{} h", h.round() as u32)
     }
 }
 

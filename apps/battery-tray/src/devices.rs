@@ -2,6 +2,7 @@
 //! that owns the device handles; the UI thread only reads the published `Reading`s.
 //! The protocols themselves live in the `logitech-centurion` and `mchose-hid` crates.
 
+use crate::battery::{Policy, Tracker};
 use hidapi::HidApi;
 use logitech_centurion::{Event, Headset};
 use mchose_hid::Receiver;
@@ -11,6 +12,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 const HEADSET_POLL: Duration = Duration::from_secs(60);
+/// Faster while the value settles after unplugging, to notice when it stops moving.
+const HEADSET_POLL_SETTLING: Duration = Duration::from_secs(20);
 const RESCAN: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -20,12 +23,28 @@ pub struct Reading {
     pub present: bool,
     pub percent: Option<u8>,
     pub charging: bool,
+    /// Draw a charging glyph instead of the number (the device's figure is inflated while
+    /// charging; `percent` still holds it for the tooltip).
+    pub bolt: bool,
+    /// Just unplugged: `percent` is still dropping towards its real value.
+    pub settling: bool,
     /// `percent` is the last known value; the device hasn't answered for a long time.
     pub stale: bool,
     /// Human-readable state shown when there is no (fresh) percentage.
     pub status: String,
-    /// Rated battery life, used for a rough "time left" estimate.
-    pub rated_hours: Option<u32>,
+    /// Estimated hours left, and whether it was learned from use (vs. rated battery life).
+    pub hours_left: Option<(f32, bool)>,
+}
+
+impl Reading {
+    fn apply(&mut self, v: crate::battery::View) {
+        self.percent = v.percent;
+        self.charging = v.charging;
+        self.bolt = v.bolt;
+        self.settling = v.settling;
+        // Rounded so the tooltip/icon don't churn on tiny changes.
+        self.hours_left = v.hours_left.map(|(h, l)| ((h * 10.0).round() / 10.0, l));
+    }
 }
 
 #[derive(Default)]
@@ -87,14 +106,20 @@ struct HeadsetPoller {
     dev: Option<Headset>,
     next_poll: Instant,
     pending_since: Option<Instant>,
-    percent: Option<u8>,
-    charging: bool,
+    battery: Tracker,
     off: bool,
 }
 
 impl HeadsetPoller {
     fn new() -> Self {
-        HeadsetPoller { dev: None, next_poll: Instant::now(), pending_since: None, percent: None, charging: false, off: false }
+        let model = logitech_centurion::MODELS[0];
+        let policy = Policy {
+            key: "headset",
+            voltage_lies_when_charging: true,
+            max_gap: Duration::from_secs(3 * 60),
+            rated_hours: Some(model.rated_hours),
+        };
+        HeadsetPoller { dev: None, next_poll: Instant::now(), pending_since: None, battery: Tracker::new(policy), off: false }
     }
 
     fn attach(&mut self, dev: Option<Headset>) {
@@ -110,7 +135,7 @@ impl HeadsetPoller {
         let Some(dev) = &self.dev else { return };
         let now = Instant::now();
         if now >= self.next_poll {
-            self.next_poll = now + HEADSET_POLL;
+            self.next_poll = now + if self.battery.settling() { HEADSET_POLL_SETTLING } else { HEADSET_POLL };
             if dev.request_battery().is_err() {
                 self.disconnect();
                 return;
@@ -120,14 +145,16 @@ impl HeadsetPoller {
 
         match dev.read_event(200) {
             Ok(Some(Event::Battery(b))) => {
-                self.percent = Some(b.percent);
-                self.charging = b.charging;
+                self.battery.sample(Instant::now(), b.percent, b.charging);
+                if self.battery.settling() {
+                    self.next_poll = self.next_poll.min(Instant::now() + HEADSET_POLL_SETTLING);
+                }
                 self.off = false;
                 self.pending_since = None;
             }
             Ok(Some(Event::PoweredOff)) => {
                 self.off = true;
-                self.percent = None;
+                self.battery.reset();
             }
             Ok(Some(Event::PoweredOn)) => self.next_poll = Instant::now() + Duration::from_millis(1500),
             Ok(None) => {}
@@ -141,29 +168,24 @@ impl HeadsetPoller {
         if self.pending_since.map_or(false, |t| t.elapsed() > Duration::from_secs(5)) {
             self.pending_since = None;
             self.off = true;
-            self.percent = None;
+            self.battery.reset();
         }
     }
 
     fn disconnect(&mut self) {
         self.dev = None;
-        self.percent = None;
+        self.battery.reset();
         self.pending_since = None;
     }
 
     fn reading(&self) -> Reading {
-        let model = logitech_centurion::MODELS[0];
-        let (name, rated) = match &self.dev {
-            Some(d) => (d.name(), d.model().rated_hours),
-            None => (model.name, model.rated_hours),
-        };
-        let mut r = Reading { name: name.into(), present: self.dev.is_some(), rated_hours: Some(rated), ..Default::default() };
-        match self.percent {
-            Some(p) if !self.off => {
-                r.percent = Some(p);
-                r.charging = self.charging;
-            }
-            _ => r.status = if self.off { "off" } else { "reading..." }.into(),
+        let name = self.dev.as_ref().map_or(logitech_centurion::MODELS[0].name, |d| d.name());
+        let mut r = Reading { name: name.into(), present: self.dev.is_some(), ..Default::default() };
+        let v = self.battery.view();
+        if v.percent.is_some() && !self.off {
+            r.apply(v);
+        } else {
+            r.status = if self.off { "off" } else { "reading..." }.into();
         }
         r
     }
@@ -190,6 +212,7 @@ struct MousePoller {
     next_poll: Instant,
     last: Option<(u8, bool)>,
     last_ok: Option<Instant>,
+    battery: Tracker,
     cursor: (i32, i32),
     last_move: Option<Instant>,
     moved_since_query: bool,
@@ -206,6 +229,8 @@ impl MousePoller {
             next_poll: now,
             last: None,
             last_ok: None,
+            // Rated life unknown; "time left" appears once it has been learned.
+            battery: Tracker::new(Policy { key: "mouse", voltage_lies_when_charging: false, max_gap: Duration::from_secs(10 * 60), rated_hours: None }),
             cursor: (0, 0),
             last_move: None,
             moved_since_query: false,
@@ -274,6 +299,7 @@ impl MousePoller {
                 }
                 self.last = Some(v);
                 self.last_ok = Some(Instant::now());
+                self.battery.sample(Instant::now(), b.percent, b.charging);
                 if b.charging {
                     self.settle_until = None; // charging detected, back to the normal pace
                 }
@@ -286,20 +312,24 @@ impl MousePoller {
             Some(Err(_)) | None => {
                 crate::log::line("mouse: receiver gone");
                 self.dev = None;
+                self.last = None;
+                self.last_ok = None;
+                self.battery.reset();
             }
         }
     }
 
     fn reading(&self) -> Reading {
         let mut r = Reading { name: self.name.clone(), present: self.dev.is_some(), ..Default::default() };
-        match (self.last, self.last_ok) {
-            (Some((p, c)), Some(t)) => {
+        match self.last_ok {
+            Some(t) if self.last.is_some() => {
                 let age = t.elapsed();
-                r.percent = Some(p);
+                r.apply(self.battery.view());
                 r.stale = age >= MOUSE_STALE_AFTER;
                 // Don't keep claiming "charging" long after we last heard from the mouse.
-                r.charging = c && age < Duration::from_secs(3 * 60);
+                r.charging &= age < Duration::from_secs(3 * 60);
                 if r.stale {
+                    r.hours_left = None;
                     r.status = format!("no answer for {} min, last reading", age.as_secs() / 60);
                 }
             }
