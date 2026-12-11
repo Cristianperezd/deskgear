@@ -95,7 +95,7 @@ unsafe fn monitor(ep: &Endpoint, state: &Mutex<MicState>) -> windows::core::Resu
     let mut sessions_checked: Option<Instant> = None;
     while started.elapsed() < RESCAN_EVERY {
         let now = Instant::now();
-        if sessions_checked.map_or(true, |t| now - t >= SESSIONS_EVERY) {
+        if sessions_checked.is_none_or(|t| now - t >= SESSIONS_EVERY) {
             sessions_checked = Some(now);
             let was = in_use;
             in_use = any_session_active(&ep.sessions)?;

@@ -226,7 +226,7 @@ impl Learned {
                 let drop: f64 = f.next()?.parse().ok()?;
                 (hours.is_finite() && drop.is_finite() && hours >= 0.0 && drop >= 0.0).then_some(Learned { hours, drop })
             })
-            .last()
+            .next_back()
             .unwrap_or_default()
     }
 
