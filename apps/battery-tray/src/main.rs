@@ -8,6 +8,7 @@ mod icon;
 mod log;
 mod mic;
 mod tray;
+mod update;
 mod win;
 
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SetProcessDPIAware;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    update::cleanup_previous();
     if args.len() == 3 && args[1] == "--test" {
         self_test(std::path::Path::new(&args[2]));
         return;
@@ -27,10 +29,12 @@ fn main() {
     }
     unsafe {
         let name = win::wide("Local\\DeskgearBattery.SingleInstance");
-        CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        let mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return;
         }
+        // Kept so an update can release it before starting the new version.
+        tray::SINGLE_INSTANCE.store(mutex, std::sync::atomic::Ordering::Relaxed);
         SetProcessDPIAware();
     }
     tray::run(devices::start(), mic::start());
