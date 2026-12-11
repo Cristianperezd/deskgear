@@ -5,10 +5,10 @@
 **Your headset and mouse battery, live in the Windows taskbar.**<br>
 No G HUB, no vendor app. It talks to the devices directly over HID.
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
-![Rust](https://img.shields.io/badge/built%20with-Rust-B7410E)
-![Size](https://img.shields.io/badge/exe-~400%20KB-informational)
+<a href="#install"><img alt="Windows 10 | 11" src="https://img.shields.io/badge/Windows_10_%7C_11-21262d?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nIzRjYzJmZicgZD0nTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Jy8+PC9zdmc+"></a>
+<a href="#for-developers"><img alt="Rust" src="https://img.shields.io/badge/Rust-21262d?style=for-the-badge&logo=rust&logoColor=dea584"></a>
+<a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/MIT_License-21262d?style=for-the-badge&logo=opensourceinitiative&logoColor=3fb950"></a>
+<img alt="~400 KB, 3 MB RAM" src="https://img.shields.io/badge/~400_KB_·_3_MB_RAM-21262d?style=for-the-badge">
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/taskbar-dark.png">
