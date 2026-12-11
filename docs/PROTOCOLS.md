@@ -39,20 +39,24 @@ If the headset is off, only the acknowledgement arrives. deskgear treats about 5
 
 Enumerated with the read-only FeatureSet functions: root `getFeature(0x0001)`, then `getCount` and `getFeatureID(i)`.
 
-| Index | ID | Name (from HeadsetControl) |
-|---|---|---|
-| 0 | `0x0000` | Root |
-| 1 | `0x0001` | FeatureSet |
-| 2 | `0x0101` | unknown |
-| 3 | `0x0100` | unknown |
-| 4 | `0x0104` | Battery SoC |
-| 5 | `0x010A` | unknown |
-| 6 | `0x0108` | Auto sleep |
-| 7 | `0x0604` | Sidetone |
-| 8 | `0x0602` | unknown |
-| 9 | `0x0636` | Onboard EQ |
+| Index | ID | Name (from HeadsetControl) | Function 0 reply (no params) |
+|---|---|---|---|
+| 0 | `0x0000` | Root | |
+| 1 | `0x0001` | FeatureSet | |
+| 2 | `0x0101` | unknown | error `0x0B` (also with params `00` and `00 00`) |
+| 3 | `0x0100` | unknown | `1A FF 05 08 00 00 00 00` |
+| 4 | `0x0104` | Battery SoC | `53 53 00` (83%, discharging) |
+| 5 | `0x010A` | unknown | error `0x03` (also with params `00` and `00 00`) |
+| 6 | `0x0108` | Auto sleep | |
+| 7 | `0x0604` | Sidetone | |
+| 8 | `0x0602` | unknown | `01` |
+| 9 | `0x0636` | Onboard EQ | |
 
-Function numbers mean different things on different features: function 1 is a read on FeatureSet but a **write** on Auto sleep and Sidetone. Don't call functions on unknown features blindly.
+Function numbers mean different things on different features: function 1 is a read on FeatureSet but a **write** on Auto sleep and Sidetone. On every documented feature, function 0 is a read, which is why only function 0 was tried on the unknown ones. Don't call higher functions on unknown features blindly.
+
+**No battery voltage found.** None of the function-0 replies looks like a cell voltage (~3700–4200 mV). A raw voltage reading, if the headset has one, would sit behind a higher function number, which can't be probed safely without documentation.
+
+An error reply looks like `51 0A 00 03 10 00 05 00 FF <idx> <fn|sw> <code>`.
 
 ### Observed behaviour
 
