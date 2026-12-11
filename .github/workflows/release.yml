@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build --release --locked -p deskgear-battery
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - name: Third-party licenses
+        shell: pwsh
+        run: ./scripts/third-party-licenses.ps1
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object name -eq 'deskgear-battery' | Select-Object -ExpandProperty version
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Check the tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_name }}" -ne "v${{ steps.ver.outputs.version }}") { throw "Tag ${{ github.ref_name }} does not match version ${{ steps.ver.outputs.version }} in Cargo.toml" }
+
+      # The exe keeps the same name in every release, so
+      # releases/latest/download/deskgear-battery.exe always points at the newest one.
+      - name: Collect files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\deskgear-battery.exe dist\
+          Copy-Item THIRD_PARTY_LICENSES.txt dist\
+          Get-ChildItem dist | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName).Hash.ToLower(), $_.Name } | Set-Content dist\SHA256SUMS.txt
+
+      - name: Release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $lines = @(Get-Content CHANGELOG.md)
+          $start = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].StartsWith("## [$v]")) { $start = $i; break } }
+          if ($start -lt 0) { throw "CHANGELOG.md has no section for $v" }
+          $end = $start + 1
+          while ($end -lt $lines.Count -and -not $lines[$end].StartsWith("## ") -and -not $lines[$end].StartsWith("[")) { $end++ }
+          ($lines[($start + 1)..($end - 1)] -join "`n").Trim() | Set-Content -Encoding utf8 NOTES.md
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: deskgear ${{ github.ref_name }}
+          body_path: NOTES.md
+          files: |
+            dist/deskgear-battery.exe
+            dist/THIRD_PARTY_LICENSES.txt
+            dist/SHA256SUMS.txt
+
+      - name: Upload artifacts (manual run)
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: deskgear-${{ steps.ver.outputs.version }}
+          path: dist/
