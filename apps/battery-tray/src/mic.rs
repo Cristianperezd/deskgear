@@ -69,7 +69,12 @@ unsafe fn run(state: &Mutex<MicState>) {
     loop {
         match find_endpoint(&enumerator) {
             Some(ep) => {
-                let _ = monitor(&ep, state);
+                if monitor(&ep, state).is_err() {
+                    // The endpoint went away (e.g. unplugged): drop its stale state and wait a
+                    // moment, so an endpoint that keeps failing doesn't turn this into a busy loop.
+                    *state.lock().unwrap() = MicState::default();
+                    sleep(Duration::from_secs(1));
+                }
             }
             None => {
                 *state.lock().unwrap() = MicState::default();
