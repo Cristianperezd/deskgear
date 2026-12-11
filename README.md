@@ -34,6 +34,7 @@ No G HUB, no vendor app. It talks to the devices directly.
 - 🌗 **Follows your taskbar theme,** light or dark.
 - 🪶 **Tiny:** one ~400 KB native exe using about 3 MB of memory. No services, no runtime.
 - 🔒 **Read-only:** it only reads battery data and never changes device settings.
+- ⬆️ **Updates itself:** a notification when a new release is out, and one click to install it (checksum-verified). Only GitHub is contacted; the daily check can be turned off in the menu.
 - 🧩 **Only what you have:** devices that aren't connected get no icon.
 
 ## What the icons mean
@@ -102,7 +103,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 It installs to `%LOCALAPPDATA%\deskgear`, enables **start with Windows** and launches the app. If a [Rust toolchain](https://rustup.rs) (MSVC) is installed it builds from source; otherwise, or with `-FromRelease`, it downloads the exe from the latest release and checks its checksum.
 
-To update, `git pull` and run `install.ps1` again. To uninstall:
+To update, use **Update to x.y.z** in the menu when deskgear offers it, or `git pull` and run `install.ps1` again. To uninstall:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
