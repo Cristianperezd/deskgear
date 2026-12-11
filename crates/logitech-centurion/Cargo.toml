@@ -1,0 +1,11 @@
+[package]
+name = "logitech-centurion"
+description = "Battery level and charging state of Logitech Centurion headsets (PRO X 2 LIGHTSPEED) over HID, no G HUB needed"
+keywords = ["logitech", "headset", "battery", "hid"]
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hidapi.workspace = true

@@ -1,0 +1,26 @@
+[package]
+name = "deskgear-battery"
+description = "Headset and mouse battery levels in the Windows taskbar notification area"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ab_glyph = "0.2"
+hidapi.workspace = true
+logitech-centurion.workspace = true
+mchose-hid.workspace = true
+windows-sys = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["crates/logitech-centurion", "crates/mchose-hid", "apps/battery-tray"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/Cristianperezd/deskgear"
+
+[workspace.dependencies]
+hidapi = "2.6"
+logitech-centurion = { path = "crates/logitech-centurion" }
+mchose-hid = { path = "crates/mchose-hid" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

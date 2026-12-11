@@ -1,0 +1,11 @@
+[package]
+name = "mchose-hid"
+description = "Battery level and charging state of MCHOSE wireless mice through their 2.4 GHz receiver (read-only HID)"
+keywords = ["mchose", "mouse", "battery", "hid"]
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hidapi.workspace = true
