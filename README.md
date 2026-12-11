@@ -5,6 +5,8 @@
 **Your headset and mouse battery, plus your mic's mute state, live in the Windows taskbar.**<br>
 No G HUB, no vendor app. It talks to the devices directly.
 
+<a href="https://github.com/Cristianperezd/deskgear/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Cristianperezd/deskgear?style=for-the-badge&color=21262d&label=release"></a>
+<a href="https://github.com/Cristianperezd/deskgear/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Cristianperezd/deskgear/ci.yml?branch=main&style=for-the-badge&label=CI"></a>
 <a href="#install"><img alt="Windows 10 | 11" src="https://img.shields.io/badge/Windows_10_%7C_11-21262d?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nIzRjYzJmZicgZD0nTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Jy8+PC9zdmc+"></a>
 <a href="#for-developers"><img alt="Rust" src="https://img.shields.io/badge/Rust-21262d?style=for-the-badge&logo=rust&logoColor=dea584"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/MIT_License-21262d?style=for-the-badge&logo=opensourceinitiative&logoColor=3fb950"></a>
@@ -83,7 +85,14 @@ Have another device? See [`docs/PROTOCOLS.md`](docs/PROTOCOLS.md) for how suppor
 
 ## Install
 
-Requires Windows 10/11 and a [Rust toolchain](https://rustup.rs) (MSVC).
+Requires Windows 10 or 11 (x64).
+
+**Download:** get [`deskgear-battery.exe`](https://github.com/Cristianperezd/deskgear/releases/latest/download/deskgear-battery.exe) from the [latest release](https://github.com/Cristianperezd/deskgear/releases/latest), put it in a folder of its own (for example `%LOCALAPPDATA%\deskgear`) and run it. Turn on **Start with Windows** from its right-click menu. Its log and learned battery rates are kept next to the exe.
+
+> [!NOTE]
+> The exe is not code-signed, so Windows SmartScreen may warn on first launch. Select **More info → Run anyway**. `SHA256SUMS.txt` in the release lets you check the download.
+
+**Or with the install script**, which also pins the icons to the visible part of the taskbar:
 
 ```powershell
 git clone https://github.com/Cristianperezd/deskgear
@@ -91,7 +100,7 @@ cd deskgear
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-This builds the app, installs it to `%LOCALAPPDATA%\deskgear`, enables **start with Windows**, launches it, and pins the icons to the visible part of the taskbar.
+It installs to `%LOCALAPPDATA%\deskgear`, enables **start with Windows** and launches the app. If a [Rust toolchain](https://rustup.rs) (MSVC) is installed it builds from source; otherwise, or with `-FromRelease`, it downloads the exe from the latest release and checks its checksum.
 
 To update, `git pull` and run `install.ps1` again. To uninstall:
 
@@ -185,6 +194,9 @@ Contributions go through pull requests to `main`, which need the CI check (build
 clippy) to pass. Commit messages and pull request titles follow
 [Conventional Commits](https://www.conventionalcommits.org/), and releases are tagged with
 [Semantic Versioning](https://semver.org/) and recorded in [`CHANGELOG.md`](CHANGELOG.md).
+To release, bump `version` in the root `Cargo.toml` and add its changelog section in the pull
+request, then tag the merged commit (`git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`);
+the [Release workflow](.github/workflows/release.yml) builds and publishes the exe.
 
 ## Credits
 
