@@ -181,6 +181,11 @@ powershell -ExecutionPolicy Bypass -File docs\images\make-images.ps1   # regener
 
 The byte-level protocols, with captures from real hardware, are in [`docs/PROTOCOLS.md`](docs/PROTOCOLS.md).
 
+Contributions go through pull requests to `main`, which need the CI check (build, tests and
+clippy) to pass. Commit messages and pull request titles follow
+[Conventional Commits](https://www.conventionalcommits.org/), and releases are tagged with
+[Semantic Versioning](https://semver.org/) and recorded in [`CHANGELOG.md`](CHANGELOG.md).
+
 ## Credits
 
 The protocols were reverse-engineered by others first. deskgear is an independent implementation: it uses the protocol facts (which bytes to send and where each value is), verified on real hardware, and contains no code from these projects.
