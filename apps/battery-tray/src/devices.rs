@@ -74,7 +74,7 @@ fn worker(shared: Arc<Shared>) {
 
     loop {
         let now = Instant::now();
-        if (headset.dev.is_none() || mouse.dev.is_none()) && last_scan.map_or(true, |t| now - t >= RESCAN) {
+        if (headset.dev.is_none() || mouse.dev.is_none()) && last_scan.is_none_or(|t| now - t >= RESCAN) {
             last_scan = Some(now);
             let _ = api.refresh_devices();
             if headset.dev.is_none() {
@@ -165,7 +165,7 @@ impl HeadsetPoller {
         }
 
         // The receiver acks requests itself; no battery reply means the headset is off.
-        if self.pending_since.map_or(false, |t| t.elapsed() > Duration::from_secs(5)) {
+        if self.pending_since.is_some_and(|t| t.elapsed() > Duration::from_secs(5)) {
             self.pending_since = None;
             self.off = true;
             self.battery.reset();
@@ -268,23 +268,23 @@ impl MousePoller {
         if self.cursor_moved() {
             self.last_move = Some(now);
             self.moved_since_query = true;
-            let reading_old = self.last_ok.map_or(true, |t| now - t >= MOUSE_POLL);
+            let reading_old = self.last_ok.is_none_or(|t| now - t >= MOUSE_POLL);
             // Moving while "charging" means it was just lifted off the dock.
-            let lifted = self.last.map_or(false, |(_, c)| c) && now - self.last_query >= MOUSE_SETTLE_RETRY;
+            let lifted = self.last.is_some_and(|(_, c)| c) && now - self.last_query >= MOUSE_SETTLE_RETRY;
             if reading_old || lifted {
                 self.next_poll = now; // mouse is talking right now: best moment to ask
             }
         } else if self.moved_since_query
-            && self.last_move.map_or(false, |t| now - t >= Duration::from_secs(1))
+            && self.last_move.is_some_and(|t| now - t >= Duration::from_secs(1))
             && now - self.last_query >= MOUSE_RETRY
         {
             self.next_poll = now;
-            if self.last.map_or(true, |(_, c)| !c) {
+            if self.last.is_none_or(|(_, c)| !c) {
                 crate::log::line("mouse: put down, polling quickly");
                 self.settle_until = Some(now + MOUSE_SETTLE);
             }
         }
-        let settling = self.settle_until.map_or(false, |t| now < t);
+        let settling = self.settle_until.is_some_and(|t| now < t);
         if now < self.next_poll {
             return;
         }

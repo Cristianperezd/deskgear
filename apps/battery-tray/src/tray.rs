@@ -217,7 +217,7 @@ unsafe fn show_menu(hwnd: HWND) {
 impl App {
     fn on_timer(&mut self) {
         self.tick += 1;
-        if self.tick % 30 == 0 {
+        if self.tick.is_multiple_of(30) {
             self.bt = bluetooth::read();
         }
         self.light = win::taskbar_is_light();

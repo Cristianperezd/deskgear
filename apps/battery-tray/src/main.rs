@@ -161,7 +161,7 @@ fn bmp24(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
             let i = (y * w + x) * 3;
             f.extend_from_slice(&[rgb[i + 2], rgb[i + 1], rgb[i]]);
         }
-        f.extend(std::iter::repeat(0).take(stride - w * 3));
+        f.extend(std::iter::repeat_n(0, stride - w * 3));
     }
     f
 }

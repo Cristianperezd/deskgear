@@ -6,7 +6,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 pub fn line(msg: &str) {
     let Ok(exe) = std::env::current_exe() else { return };
     let path = exe.with_file_name("log.txt");
-    if std::fs::metadata(&path).map_or(false, |m| m.len() > 512 * 1024) {
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 512 * 1024) {
         let _ = std::fs::remove_file(&path);
     }
     let t = unsafe {

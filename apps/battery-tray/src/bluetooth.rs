@@ -85,12 +85,12 @@ fn present_devices(enumerator: &str) -> Vec<Dev> {
             let id = String::from_utf16_lossy(&idbuf[..(req as usize).saturating_sub(1)]);
             let name = prop(set, &info, &FRIENDLY_NAME)
                 .map(|b| {
-                    let w: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                    let w: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
                     String::from_utf16_lossy(&w).trim_end_matches('\0').to_string()
                 })
                 .unwrap_or_else(|| id.clone());
             let battery = prop(set, &info, &BATTERY).and_then(|b| b.first().copied());
-            let connected = prop(set, &info, &CONNECTED).map_or(false, |b| b.first().map_or(false, |v| *v != 0));
+            let connected = prop(set, &info, &CONNECTED).is_some_and(|b| b.first().is_some_and(|v| *v != 0));
             out.push(Dev { id, name, battery, connected });
         }
         SetupDiDestroyDeviceInfoList(set);
