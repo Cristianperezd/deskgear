@@ -19,6 +19,10 @@ fn main() {
         self_test(std::path::Path::new(&args[2]));
         return;
     }
+    if args.len() == 4 && args[1] == "--export-icons" {
+        export_icons(std::path::Path::new(&args[2]), args[3].parse().unwrap_or(32));
+        return;
+    }
     unsafe {
         let name = win::wide("Local\\DeskgearBattery.SingleInstance");
         CreateMutexW(std::ptr::null(), 0, name.as_ptr());
@@ -28,6 +32,33 @@ fn main() {
         SetProcessDPIAware();
     }
     tray::run(devices::start());
+}
+
+/// `deskgear-battery.exe --export-icons <dir> <size>`: writes raw BGRA icons
+/// (`<kind>_<theme>_<state>.bgra`, size*size*4 bytes) for every state, used to build the
+/// README screenshots with the exact same drawing code as the tray.
+fn export_icons(dir: &std::path::Path, size: u32) {
+    use devices::Reading;
+    use icon::Kind;
+    let font = icon::load_font();
+    let r = |p: Option<u8>, charging, stale| Reading { percent: p, charging, stale, ..Default::default() };
+    let states = [
+        ("full", r(Some(100), false, false)),
+        ("good", r(Some(83), false, false)),
+        ("mid", r(Some(42), false, false)),
+        ("low", r(Some(9), false, false)),
+        ("charging", r(Some(51), true, false)),
+        ("stale", r(Some(63), false, true)),
+        ("off", r(None, false, false)),
+    ];
+    for (kind, kname) in [(Kind::Headset, "headset"), (Kind::Mouse, "mouse")] {
+        for (light, theme) in [(false, "dark"), (true, "light")] {
+            for (sname, s) in &states {
+                let px = icon::render(font.as_ref(), s, kind, light, size);
+                let _ = std::fs::write(dir.join(format!("{kname}_{theme}_{sname}.bgra")), px);
+            }
+        }
+    }
 }
 
 /// `deskgear-battery.exe --test <dir>`: writes `status.txt` with what was detected and

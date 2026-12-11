@@ -1,40 +1,74 @@
+<div align="center">
+
 # deskgear
 
-Open-source tools for desk peripherals (headsets, mice, …) that talk to the devices directly over HID, without needing each vendor's companion app.
+**Your headset and mouse battery, live in the Windows taskbar.**<br>
+No G HUB, no vendor app. It talks to the devices directly over HID.
 
-| Part | What it is |
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
+![Rust](https://img.shields.io/badge/built%20with-Rust-B7410E)
+![Size](https://img.shields.io/badge/exe-~400%20KB-informational)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/taskbar-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/taskbar-light.png">
+  <img alt="Headset and mouse battery icons in the Windows 11 taskbar, with a tooltip" src="docs/images/taskbar-dark.png" width="600">
+</picture>
+
+</div>
+
+---
+
+## Features
+
+- 🎧 **Headset icon:** the percentage with a level bar underneath.
+- 🖱️ **Mouse icon:** the percentage with a level bar on the right, so you can tell them apart at a glance.
+- 🔵 **Charging:** the bar turns blue, including on a charging dock.
+- 🔔 **Low battery:** one notification when a device drops to 15%.
+- 🌗 **Follows your taskbar theme,** light or dark.
+- 🪶 **Tiny:** one ~400 KB native exe using about 3 MB of memory. No services, no runtime.
+- 🔒 **Read-only:** it only reads battery data and never changes device settings.
+- 🧩 **Only what you have:** devices that aren't connected get no icon.
+
+## What the icons mean
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/states-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/states-light.png">
+  <img alt="Icon states for headset and mouse: full, good, medium, low, charging, last reading, off" src="docs/images/states-dark.png">
+</picture>
+
+| Bar | Meaning |
 |---|---|
-| [`apps/battery-tray`](apps/battery-tray) | **deskgear-battery**: headset and mouse battery levels in the Windows 11 taskbar |
-| [`crates/logitech-centurion`](crates/logitech-centurion) | Rust library: battery and charging state of Logitech Centurion headsets (PRO X 2 LIGHTSPEED) |
-| [`crates/mchose-hid`](crates/mchose-hid) | Rust library: battery and charging state of MCHOSE wireless mice |
+| 🟩 Green | above 50% |
+| 🟨 Amber | 16–50% |
+| 🟥 Red | 15% or less (the number turns red too) |
+| 🟦 Blue | charging |
+| ⬜ Grey | no answer for a long time, so this is the last reading |
+| `–` | device off, or no reading yet |
 
-The libraries are independent. You can use one without the other or without the app. Protocol details and their sources are in [`docs/PROTOCOLS.md`](docs/PROTOCOLS.md).
+**Hover** for details, **left-click** to refresh, **right-click** for the menu:
 
-## deskgear-battery
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/menu-light.png">
+  <img alt="Right-click menu with device details, Refresh now, Start with Windows and Exit" src="docs/images/menu-dark.png" width="340">
+</picture>
 
-A tiny native tray app (~400 KB, ~3 MB of memory) that shows a live battery percentage for each connected device:
+## Supported devices
 
-- **Headset icon:** the percentage with a level bar underneath.
-- **Mouse icon:** the percentage with a level bar on the right side.
-- **Bar colors:** green above 50%, amber from 16–50%, red at 15% or below, blue while charging.
-- **Grey number:** the device hasn't answered for a long time, so this is the last known reading.
-- **Hover** for details, **left-click** to refresh, **right-click** for the menu (refresh, start with Windows, exit).
-- **Low battery:** a notification shows once when a device drops to 15%.
-- **Only connected devices get an icon.** If you only have one supported device, you only see that one.
+| Device | Connection | Notes |
+|---|---|---|
+| Logitech **PRO X 2 LIGHTSPEED** | USB receiver `046D:0AF7` | Battery, charging, on/off. G HUB not needed. |
+| **MCHOSE** wireless mice (tested: **K7 Ultra**) | 2.4 GHz receiver `5253:1020` | Battery and charging, including on the MagDock. |
+| Any **Bluetooth** headset that reports battery to Windows | Bluetooth | Only devices that are currently connected are shown. |
 
-Battery reads are read-only. The app never changes device settings.
+Have another device? See [`docs/PROTOCOLS.md`](docs/PROTOCOLS.md) for how support is added. Issues and PRs with captures are welcome.
 
-### Supported devices
+## Install
 
-| Device | Notes |
-|---|---|
-| Logitech **PRO X 2 LIGHTSPEED** (receiver `046D:0AF7`) | G HUB not needed. While charging, the headset's own percentage reads high; it settles a few minutes after unplugging. |
-| **MCHOSE** wireless mice on the 2.4 GHz receiver (tested: K7 Ultra on `5253:1020`) | Includes charging on the MagDock. An idle mouse rarely answers, so the app keeps the last value and re-reads when you move it. |
-| Any **Bluetooth** headset that reports battery to Windows | Only devices that are currently connected are shown. |
-
-### Install
-
-Requires Windows 10/11 and a Rust toolchain (MSVC).
+Requires Windows 10/11 and a [Rust toolchain](https://rustup.rs) (MSVC).
 
 ```powershell
 git clone https://github.com/Cristianperezd/deskgear
@@ -42,26 +76,89 @@ cd deskgear
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-This builds a release exe, copies it to `%LOCALAPPDATA%\deskgear`, enables start with Windows, launches it, and pins its icons to the visible part of the taskbar.
+This builds the app, installs it to `%LOCALAPPDATA%\deskgear`, enables **start with Windows**, launches it, and pins the icons to the visible part of the taskbar.
 
-To uninstall, run `install.ps1 -Uninstall`.
+To update, `git pull` and run `install.ps1` again. To uninstall:
 
-If an icon still ends up under the `^` arrow, go to **Settings → Personalization → Taskbar → Other system tray icons** and turn on `deskgear-battery`.
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
+```
 
-### Diagnostics
+> [!TIP]
+> If an icon ends up hidden under the `^` arrow, go to **Settings → Personalization → Taskbar → Other system tray icons** and turn on **deskgear-battery**.
+
+## FAQ
+
+<details>
+<summary><b>The headset percentage jumps around while charging. Is that a bug?</b></summary>
+
+<br>
+
+No. The headset reports its own estimate based on voltage, and the charger raises the voltage. While plugged in the number can stall, then jump up and reach 100% early. After unplugging, it settles to the real value within a few minutes. In one test it read 100% while charging and settled at 86%.
+</details>
+
+<details>
+<summary><b>The mouse reading sometimes takes a few seconds to update.</b></summary>
+
+<br>
+
+A 2.4 GHz mouse only talks to its receiver while it moves, to save power, so an idle mouse rarely answers. deskgear keeps the last value, re-reads the moment you move the mouse, and polls quickly right after you put it down. A mouse placed on its charging dock shows as charging in about 5–7 seconds.
+</details>
+
+<details>
+<summary><b>Is it safe? Can it break my device settings?</b></summary>
+
+<br>
+
+Every request deskgear sends is a read. It never writes settings such as DPI, sidetone, EQ or lighting. It can run alongside the vendor apps.
+</details>
+
+<details>
+<summary><b>How do I check what it detects?</b></summary>
+
+<br>
 
 - `deskgear-battery.exe --test C:\some\folder` writes `status.txt` (what was detected) and `icons.bmp` (an icon preview) to that folder.
 - While running, the app logs mouse battery changes to `%LOCALAPPDATA%\deskgear\log.txt`.
+</details>
+
+## For developers
+
+deskgear is a Cargo workspace. The device libraries don't depend on the app, so you can use one on its own:
+
+| Crate | What it does |
+|---|---|
+| [`crates/logitech-centurion`](crates/logitech-centurion) | Battery and charging state of Logitech Centurion headsets (PRO X 2 LIGHTSPEED) |
+| [`crates/mchose-hid`](crates/mchose-hid) | Battery and charging state of MCHOSE wireless mice |
+| [`apps/battery-tray`](apps/battery-tray) | The `deskgear-battery` tray app |
+
+```rust
+let api = hidapi::HidApi::new()?;
+if let Some(rx) = mchose_hid::Receiver::open(&api) {
+    if let Some(b) = rx.query_battery()? {
+        println!("{}: {}% charging={}", rx.name(), b.percent, b.charging);
+    }
+}
+```
+
+```powershell
+cargo test                                                       # unit tests use real hardware captures
+powershell -ExecutionPolicy Bypass -File docs\images\make-images.ps1   # regenerate README images
+```
+
+The byte-level protocols, with captures from real hardware, are in [`docs/PROTOCOLS.md`](docs/PROTOCOLS.md).
 
 ## Credits
 
-The protocols were reverse-engineered by others first. This project is an independent implementation: it uses the protocol facts (which bytes to send and where each value is), verified on real hardware, and contains no code from these projects.
+The protocols were reverse-engineered by others first. deskgear is an independent implementation: it uses the protocol facts (which bytes to send and where each value is), verified on real hardware, and contains no code from these projects.
 
-- [Sapd/HeadsetControl](https://github.com/Sapd/HeadsetControl) (GPL-3.0): Logitech PRO X 2 LIGHTSPEED battery protocol.
-- [icepie/mchose-linux](https://github.com/icepie/mchose-linux) (MIT): MCHOSE `0x11` feature-report protocol.
-- [LORQAQ/mchose-tray](https://github.com/LORQAQ/mchose-tray) (MIT): MCHOSE model IDs and protocol notes.
-- [QPRS-6/mchose_battery](https://github.com/QPRS-6/mchose_battery) (MIT): MCHOSE reply layout cross-check.
+| Project | License | Contribution |
+|---|---|---|
+| [Sapd/HeadsetControl](https://github.com/Sapd/HeadsetControl) | GPL-3.0 | Logitech PRO X 2 LIGHTSPEED battery protocol |
+| [icepie/mchose-linux](https://github.com/icepie/mchose-linux) | MIT | MCHOSE `0x11` feature-report protocol |
+| [LORQAQ/mchose-tray](https://github.com/LORQAQ/mchose-tray) | MIT | MCHOSE model IDs and protocol notes |
+| [QPRS-6/mchose_battery](https://github.com/QPRS-6/mchose_battery) | MIT | MCHOSE reply layout cross-check |
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+[MIT](LICENSE)
