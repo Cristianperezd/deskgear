@@ -4,6 +4,18 @@ All notable changes to this project are documented here.
 Versions follow [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.1.2] - 2026-12-11
+
+### Added
+- Update notifications: once a day deskgear checks GitHub for a newer release and shows a
+  notification. Click it, or **Update to x.y.z** in the menu, to update: the new exe is
+  downloaded, checked against the release's `SHA256SUMS.txt`, swapped in and restarted.
+  Settings, autostart and learned battery rates are kept.
+- Menu items **What's new**, **Check for updates now** and **Check for updates daily** (on by
+  default; the choice is kept in `settings.txt` next to the exe).
+
+Only GitHub is contacted, and nothing about you or your devices is sent.
+
 ## [0.1.1] - 2026-12-11
 
 ### Added
@@ -40,5 +52,6 @@ First public version.
 - `docs/PROTOCOLS.md` with the byte-level protocols and hardware captures.
 - CI on Windows: build, tests and clippy.
 
+[0.1.2]: https://github.com/Cristianperezd/deskgear/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Cristianperezd/deskgear/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Cristianperezd/deskgear/releases/tag/v0.1.0
