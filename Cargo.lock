@@ -36,7 +36,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "deskgear-battery"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ab_glyph",
  "hidapi",
@@ -73,14 +73,14 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "logitech-centurion"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hidapi",
 ]
 
 [[package]]
 name = "mchose-hid"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hidapi",
 ]
