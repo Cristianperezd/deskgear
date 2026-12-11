@@ -5,6 +5,7 @@ mod bluetooth;
 mod devices;
 mod icon;
 mod log;
+mod mic;
 mod tray;
 mod win;
 
@@ -31,7 +32,7 @@ fn main() {
         }
         SetProcessDPIAware();
     }
-    tray::run(devices::start());
+    tray::run(devices::start(), mic::start());
 }
 
 /// `deskgear-battery.exe --export-icons <dir> <size>`: writes raw BGRA icons
@@ -57,6 +58,13 @@ fn export_icons(dir: &std::path::Path, size: u32) {
                 let px = icon::render(font.as_ref(), s, kind, light, size);
                 let _ = std::fs::write(dir.join(format!("{kname}_{theme}_{sname}.bgra")), px);
             }
+        }
+    }
+    let icon_font = icon::load_icon_font();
+    for (light, theme) in [(false, "dark"), (true, "light")] {
+        for (muted, sname) in [(false, "live"), (true, "muted")] {
+            let px = icon::render_mic(icon_font.as_ref(), font.as_ref(), muted, light, size);
+            let _ = std::fs::write(dir.join(format!("mic_{theme}_{sname}.bgra")), px);
         }
     }
 }

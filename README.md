@@ -2,8 +2,8 @@
 
 # deskgear
 
-**Your headset and mouse battery, live in the Windows taskbar.**<br>
-No G HUB, no vendor app. It talks to the devices directly over HID.
+**Your headset and mouse battery, plus your mic's mute state, live in the Windows taskbar.**<br>
+No G HUB, no vendor app. It talks to the devices directly.
 
 <a href="#install"><img alt="Windows 10 | 11" src="https://img.shields.io/badge/Windows_10_%7C_11-21262d?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nIzRjYzJmZicgZD0nTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Jy8+PC9zdmc+"></a>
 <a href="#for-developers"><img alt="Rust" src="https://img.shields.io/badge/Rust-21262d?style=for-the-badge&logo=rust&logoColor=dea584"></a>
@@ -24,6 +24,7 @@ No G HUB, no vendor app. It talks to the devices directly over HID.
 
 - 🎧 **Headset icon:** the percentage with a level bar underneath.
 - 🖱️ **Mouse icon:** the percentage with a level bar on the right, so you can tell them apart at a glance.
+- 🎙️ **Mic mute indicator:** a red icon while your headset mic is muted, including your headset's own mute button, which Windows normally can't see.
 - 🔵 **Charging:** the bar turns blue, including on a charging dock.
 - 🔔 **Low battery:** one notification when a device drops to 15%.
 - 🌗 **Follows your taskbar theme,** light or dark.
@@ -48,6 +49,16 @@ No G HUB, no vendor app. It talks to the devices directly over HID.
 | ⬜ Grey | no answer for a long time, so this is the last reading |
 | `–` | device off, or no reading yet |
 
+### Mic mute indicator
+
+| Icon | Meaning |
+|---|---|
+| 🎙️ plain mic | an app is using your mic and it's **live** |
+| 🟥 red square with a slashed mic | **muted**, either with the headset's button or in Windows |
+| no icon | no app is using the mic right now |
+
+Most headsets mute in hardware and never tell the PC. deskgear notices because a muted mic sends *exact* digital silence, while a live one always carries a little background noise. It only reads the level meter Windows already computes and never opens the mic itself, so it doesn't trigger the "microphone in use" indicator. See [how it works](docs/PROTOCOLS.md#microphone-mute-detection).
+
 **Hover** for details, **left-click** to refresh, **right-click** for the menu:
 
 <picture>
@@ -63,6 +74,7 @@ No G HUB, no vendor app. It talks to the devices directly over HID.
 | Logitech **PRO X 2 LIGHTSPEED** | USB receiver `046D:0AF7` | Battery, charging, on/off. G HUB not needed. |
 | **MCHOSE** wireless mice (tested: **K7 Ultra**) | 2.4 GHz receiver `5253:1020` | Battery and charging, including on the MagDock. |
 | Any **Bluetooth** headset that reports battery to Windows | Bluetooth | Only devices that are currently connected are shown. |
+| **Mic mute:** PRO X 2 LIGHTSPEED, otherwise your default communications mic | Windows audio | Tested on the PRO X 2. Works with any mic that sends digital silence when muted. Virtual mics (NVIDIA Broadcast, Voicemeeter…) are skipped because they gate silence to zero. |
 
 Have another device? See [`docs/PROTOCOLS.md`](docs/PROTOCOLS.md) for how support is added. Issues and PRs with captures are welcome.
 
@@ -103,6 +115,14 @@ No. The headset reports its own estimate based on voltage, and the charger raise
 <br>
 
 A 2.4 GHz mouse only talks to its receiver while it moves, to save power, so an idle mouse rarely answers. deskgear keeps the last value, re-reads the moment you move the mouse, and polls quickly right after you put it down. A mouse placed on its charging dock shows as charging in about 5–7 seconds.
+</details>
+
+<details>
+<summary><b>Does the mic indicator see Discord's mute button?</b></summary>
+
+<br>
+
+No. Discord, Teams and similar apps mute inside the app; the mic keeps sending sound to them, so nothing outside the app can tell. deskgear sees your headset's mute button and Windows' own mute.
 </details>
 
 <details>

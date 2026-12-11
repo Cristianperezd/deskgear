@@ -1,0 +1,162 @@
+//! Microphone mute detection.
+//!
+//! Many headsets (e.g. the PRO X 2 LIGHTSPEED) mute in hardware and never tell the PC: the
+//! button only makes the mic send digital silence. An unmuted mic always carries some noise
+//! floor (peak > 0 even in a silent room), while a hardware-muted one sends exact zeros. So we
+//! read the endpoint's peak meter, which Windows computes anyway; we never open the mic
+//! ourselves, so this doesn't trigger the "microphone in use" privacy indicator.
+//!
+//! The meter only has data while some app is capturing, so the state is only meaningful (and
+//! the tray icon only shown) while the mic is in use by another app.
+
+use std::sync::{Arc, Mutex};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
+use windows::Win32::Media::Audio::*;
+use windows::Win32::System::Com::StructuredStorage::PropVariantToBSTR;
+use windows::Win32::System::Com::*;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MicState {
+    /// Endpoint name, e.g. "Microphone (PRO X 2 LIGHTSPEED)".
+    pub name: String,
+    /// A suitable microphone was found.
+    pub present: bool,
+    /// Some app is currently capturing from it (only then is `muted` meaningful).
+    pub in_use: bool,
+    /// Muted: either exact digital silence (hardware mute) or muted in Windows.
+    pub muted: bool,
+    /// Muted in Windows (as opposed to the headset's own mute button).
+    pub windows_muted: bool,
+}
+
+/// Microphones we know send exact zeros when muted. Preferred over the default device.
+const PREFERRED: &[&str] = &["PRO X 2"];
+/// Virtual mics often gate silence to exact zeros, which would look like "muted".
+const AVOID: &[&str] = &["broadcast", "virtual", "voicemeeter", "vb-audio", "droidcam"];
+
+const SAMPLE_EVERY: Duration = Duration::from_millis(100);
+const MUTED_AFTER: Duration = Duration::from_millis(800);
+const SESSIONS_EVERY: Duration = Duration::from_secs(1);
+const RESCAN_EVERY: Duration = Duration::from_secs(30);
+
+pub fn start() -> Arc<Mutex<MicState>> {
+    let state = Arc::new(Mutex::new(MicState::default()));
+    let s = state.clone();
+    std::thread::spawn(move || unsafe { run(&s) });
+    state
+}
+
+struct Endpoint {
+    name: String,
+    meter: IAudioMeterInformation,
+    volume: IAudioEndpointVolume,
+    sessions: IAudioSessionManager2,
+}
+
+unsafe fn run(state: &Mutex<MicState>) {
+    if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+        return;
+    }
+    let enumerator: IMMDeviceEnumerator = loop {
+        match CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) {
+            Ok(e) => break e,
+            Err(_) => sleep(RESCAN_EVERY),
+        }
+    };
+    loop {
+        match find_endpoint(&enumerator) {
+            Some(ep) => {
+                let _ = monitor(&ep, state);
+            }
+            None => {
+                *state.lock().unwrap() = MicState::default();
+                sleep(Duration::from_secs(5));
+            }
+        }
+    }
+}
+
+/// Watches one endpoint until it errors (unplugged) or it's time to look for a better one.
+unsafe fn monitor(ep: &Endpoint, state: &Mutex<MicState>) -> windows::core::Result<()> {
+    let started = Instant::now();
+    let mut last_signal = Instant::now();
+    let mut in_use = false;
+    let mut sessions_checked: Option<Instant> = None;
+    while started.elapsed() < RESCAN_EVERY {
+        let now = Instant::now();
+        if sessions_checked.map_or(true, |t| now - t >= SESSIONS_EVERY) {
+            sessions_checked = Some(now);
+            let was = in_use;
+            in_use = any_session_active(&ep.sessions)?;
+            if in_use && !was {
+                last_signal = now; // give the meter a moment before calling it "muted"
+            }
+        }
+        if ep.meter.GetPeakValue()? > 0.0 {
+            last_signal = now;
+        }
+        let windows_muted = ep.volume.GetMute()?.as_bool();
+        let muted = in_use && (windows_muted || now - last_signal >= MUTED_AFTER);
+        let new = MicState { name: ep.name.clone(), present: true, in_use, muted, windows_muted };
+        {
+            let mut s = state.lock().unwrap();
+            if *s != new {
+                if s.muted != new.muted && new.in_use {
+                    crate::log::line(&format!("mic: {}", if new.muted { "muted" } else { "live" }));
+                }
+                *s = new;
+            }
+        }
+        sleep(SAMPLE_EVERY);
+    }
+    Ok(())
+}
+
+unsafe fn any_session_active(sessions: &IAudioSessionManager2) -> windows::core::Result<bool> {
+    let list = sessions.GetSessionEnumerator()?;
+    for i in 0..list.GetCount()? {
+        if list.GetSession(i)?.GetState()? == AudioSessionStateActive {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+unsafe fn find_endpoint(enumerator: &IMMDeviceEnumerator) -> Option<Endpoint> {
+    let devices = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE).ok()?;
+    let mut chosen: Option<(IMMDevice, String)> = None;
+    for i in 0..devices.GetCount().ok()? {
+        let Ok(dev) = devices.Item(i) else { continue };
+        let name = device_name(&dev).unwrap_or_default();
+        if PREFERRED.iter().any(|p| name.contains(p)) {
+            chosen = Some((dev, name));
+            break;
+        }
+    }
+    if chosen.is_none() {
+        // Fall back to the default communications mic, unless it's a virtual one.
+        if let Ok(dev) = enumerator.GetDefaultAudioEndpoint(eCapture, eCommunications) {
+            let name = device_name(&dev).unwrap_or_default();
+            let lower = name.to_lowercase();
+            if !AVOID.iter().any(|a| lower.contains(a)) {
+                chosen = Some((dev, name));
+            }
+        }
+    }
+    let (dev, name) = chosen?;
+    Some(Endpoint {
+        name,
+        meter: dev.Activate(CLSCTX_ALL, None).ok()?,
+        volume: dev.Activate(CLSCTX_ALL, None).ok()?,
+        sessions: dev.Activate(CLSCTX_ALL, None).ok()?,
+    })
+}
+
+unsafe fn device_name(dev: &IMMDevice) -> Option<String> {
+    let store = dev.OpenPropertyStore(STGM_READ).ok()?;
+    let value = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
+    PropVariantToBSTR(&value).ok().map(|b| String::from_utf16_lossy(&b))
+}

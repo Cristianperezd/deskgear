@@ -98,3 +98,21 @@ The VID/PID belong to the mouse itself: `3837:4150` is the K7 Ultra. A decoded V
 
 - **Idle mice rarely answer.** The mouse only talks to its receiver while it moves, plus an occasional keep-alive. Over 40 queries: about 5 out of 8 answered while the mouse was moving, and about 5 out of 32 while it was still. Keep the last value and retry, ideally right after the cursor moves.
 - **MagDock charging:** the dock (`3837:1012`) doesn't create a new USB path for the mouse. The charging flag comes through the receiver as shown above. The mouse reports `charging = 1` a few seconds after touching the dock contacts. Polling every ~3 s right after it is put down catches this in about 4–7 s.
+
+---
+
+## Microphone mute detection
+
+**Problem:** the PRO X 2 LIGHTSPEED mutes in hardware. The mute button beeps in the headset and silences the mic, but nothing is reported to the PC: no HID report on any of the receiver's collections, no change in the Centurion features, and the Windows endpoint mute flag stays off. All of this was verified by watching every channel while toggling mute.
+
+**Observation:** a hardware-muted mic delivers **exact digital zeros**, while a live one always carries a small noise floor, even in a silent room. Measured on the PRO X 2 with a 48 kHz float capture stream: peaks of about `1e-7`–`1e-3` when live, and exactly `0.0` when muted. Over 13 mute/unmute toggles, every one matched.
+
+**Method used by deskgear:**
+
+1. Pick the capture endpoint: one whose name contains `PRO X 2`, otherwise the default communications mic. Virtual mics (NVIDIA Broadcast, Voicemeeter, …) are skipped, because they gate silence to exact zero themselves.
+2. Every second, check `IAudioSessionManager2` for an **active capture session**, meaning some app is using the mic. The endpoint meter only carries data while a stream is running, so the state only means something then.
+3. Every 100 ms, read `IAudioMeterInformation::GetPeakValue()`. If the peak stays `0.0` for 800 ms, the mic is **muted**; any non-zero peak means **live**. `IAudioEndpointVolume::GetMute()` (the Windows mute) also counts as muted.
+
+deskgear never opens a capture stream itself, so the Windows "microphone in use" indicator isn't triggered by it. Cost: about 0.01% CPU.
+
+**Limits:** app-level mutes (Discord, Teams, …) can't be seen, because the mic keeps sending audio to the app.

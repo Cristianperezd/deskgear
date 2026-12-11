@@ -21,6 +21,105 @@ pub fn load_font() -> Option<FontVec> {
         .and_then(|data| FontVec::try_from_vec(data).ok())
 }
 
+/// Windows' icon font (Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10).
+pub fn load_icon_font() -> Option<FontVec> {
+    let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+    ["SegoeIcons.ttf", "segmdl2.ttf"]
+        .iter()
+        .find_map(|f| std::fs::read(format!("{dir}\\Fonts\\{f}")).ok())
+        .and_then(|data| FontVec::try_from_vec(data).ok())
+}
+
+const MIC_GLYPH: &str = "\u{E720}";
+const MUTED_RED: [u8; 3] = [255, 70, 70];
+
+/// Microphone icon. Live: a plain mic in the taskbar's text color. Muted: a red rounded
+/// square with a white, slashed mic, readable even at 16 px. Straight-alpha BGRA.
+pub fn render_mic(icon_font: Option<&FontVec>, text_font: Option<&FontVec>, muted: bool, light: bool, size: u32) -> Vec<u8> {
+    let s = size as usize;
+    let sz = size as f32;
+    let mut px = vec![0u8; s * s * 4];
+    let fg: [u8; 3] = if light { [0, 0, 0] } else { [255, 255, 255] };
+    let pad = if muted { (sz / 5.5).round() } else { (sz / 10.0).round() };
+    let area = (pad, pad, sz - 2.0 * pad, sz - 2.0 * pad);
+    let glyph = match (icon_font, text_font) {
+        (Some(f), _) => text_coverage(f, MIC_GLYPH, area, s),
+        (None, Some(f)) => text_coverage(f, "M", area, s),
+        (None, None) => vec![0.0; s * s],
+    };
+    // The icon font's thin strokes fade at taskbar sizes; thicken them a little.
+    let glyph = if size <= 24 { dilate(&glyph, s, 0.6) } else { glyph };
+
+    if !muted {
+        for (i, a) in glyph.iter().enumerate() {
+            if *a > 0.0 {
+                put(&mut px, i, fg, (a.min(1.0) * 255.0) as u8);
+            }
+        }
+        return px;
+    }
+
+    // Muted: red rounded square, white mic, white slash separated from the mic by red.
+    let radius = sz / 4.5;
+    let (x0, y0, x1, y1) = (sz * 0.2, sz * 0.2, sz * 0.8, sz * 0.8);
+    let half = (sz / 16.0).max(0.75);
+    let gap = (sz / 16.0).max(0.9);
+    let white = [255u8, 255, 255];
+    for y in 0..s {
+        for x in 0..s {
+            let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let bg = rounded_rect_coverage(cx, cy, sz, radius);
+            if bg <= 0.0 {
+                continue;
+            }
+            let i = y * s + x;
+            let d = dist_to_segment(cx, cy, x0, y0, x1, y1);
+            let slash = (half + 0.5 - d).clamp(0.0, 1.0);
+            // Cut the mic around the slash so the two stay distinguishable.
+            let mic = if d < half + gap { 0.0 } else { glyph[i].min(1.0) };
+            let w = slash.max(mic);
+            let c = [
+                (MUTED_RED[0] as f32 * (1.0 - w) + white[0] as f32 * w) as u8,
+                (MUTED_RED[1] as f32 * (1.0 - w) + white[1] as f32 * w) as u8,
+                (MUTED_RED[2] as f32 * (1.0 - w) + white[2] as f32 * w) as u8,
+            ];
+            put(&mut px, i, c, (bg * 255.0) as u8);
+        }
+    }
+    px
+}
+
+/// Grows coverage into 4-connected neighbours by `amount` (0..1) of their value, then
+/// boosts partial pixels so thin strokes read as solid.
+fn dilate(cov: &[f32], s: usize, amount: f32) -> Vec<f32> {
+    let at = |x: isize, y: isize| {
+        if x < 0 || y < 0 || x >= s as isize || y >= s as isize { 0.0 } else { cov[y as usize * s + x as usize].min(1.0) }
+    };
+    let mut out = vec![0f32; s * s];
+    for y in 0..s as isize {
+        for x in 0..s as isize {
+            let own = at(x, y);
+            let n = at(x - 1, y).max(at(x + 1, y)).max(at(x, y - 1)).max(at(x, y + 1));
+            out[y as usize * s + x as usize] = (own * 1.35).max(n * amount).min(1.0);
+        }
+    }
+    out
+}
+
+/// Anti-aliased coverage of a `size`x`size` rounded square at pixel centre (x, y).
+fn rounded_rect_coverage(x: f32, y: f32, size: f32, r: f32) -> f32 {
+    let (hx, hy) = ((x - size / 2.0).abs() - (size / 2.0 - r), (y - size / 2.0).abs() - (size / 2.0 - r));
+    let outside = (hx.max(0.0).powi(2) + hy.max(0.0).powi(2)).sqrt() + hx.max(hy).min(0.0) - r;
+    (0.5 - outside).clamp(0.0, 1.0)
+}
+
+fn dist_to_segment(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let t = (((px - x0) * dx + (py - y0) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+    let (cx, cy) = (x0 + t * dx, y0 + t * dy);
+    ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
+}
+
 /// Returns straight-alpha BGRA pixels, row-major, `size * size * 4` bytes.
 pub fn render(font: Option<&FontVec>, r: &Reading, kind: Kind, light: bool, size: u32) -> Vec<u8> {
     let s = size as usize;

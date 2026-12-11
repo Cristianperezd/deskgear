@@ -1,24 +1,31 @@
-//! Notification-area UI: one icon per device kind, tooltip, right-click menu, low-battery balloon.
+//! Notification-area UI: one icon per device (headset, mouse, microphone), tooltips,
+//! right-click menu and the low-battery balloon.
 
+use crate::bluetooth;
 use crate::devices::{Reading, Shared};
 use crate::icon::{self, Kind, LOW};
+use crate::mic::MicState;
 use crate::win::{self, fill, wide};
-use crate::bluetooth;
 use ab_glyph::FontVec;
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const WM_TRAY: u32 = WM_APP + 1;
-const TIMER_ID: usize = 1;
+const TIMER_SLOW: usize = 1; // batteries, theme, Bluetooth
+const TIMER_FAST: usize = 2; // microphone mute
 const ID_REFRESH: i32 = 1;
 const ID_STARTUP: i32 = 2;
 const ID_EXIT: i32 = 3;
+
+const HEADSET: usize = 0;
+const MOUSE: usize = 1;
+const MIC: usize = 2;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
@@ -32,9 +39,9 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 
 struct Slot {
     id: u32,
-    kind: Kind,
     added: bool,
-    shown: Option<(Reading, bool, u32)>,
+    /// Fingerprint of what's currently shown, to skip redundant redraws.
+    shown: Option<String>,
     hicon: HICON,
     low_warned: bool,
 }
@@ -42,13 +49,17 @@ struct Slot {
 struct App {
     hwnd: HWND,
     shared: Arc<Shared>,
+    mic: Arc<Mutex<MicState>>,
     font: Option<FontVec>,
+    icon_font: Option<FontVec>,
     bt: Vec<Reading>,
-    slots: [Slot; 2],
+    slots: [Slot; 3],
     tick: u32,
+    light: bool,
+    size: u32,
 }
 
-pub fn run(shared: Arc<Shared>) {
+pub fn run(shared: Arc<Shared>, mic: Arc<Mutex<MicState>>) {
     unsafe {
         let hinst = GetModuleHandleW(null());
         let class = wide("DeskgearBatteryTray");
@@ -60,17 +71,22 @@ pub fn run(shared: Arc<Shared>) {
         let hwnd = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), hinst, null());
         TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
 
-        let slot = |id, kind| Slot { id, kind, added: false, shown: None, hicon: null_mut(), low_warned: false };
+        let slot = |id| Slot { id, added: false, shown: None, hicon: null_mut(), low_warned: false };
         let app = App {
             hwnd,
             shared,
+            mic,
             font: icon::load_font(),
+            icon_font: icon::load_icon_font(),
             bt: bluetooth::read(),
-            slots: [slot(1, Kind::Headset), slot(2, Kind::Mouse)],
+            slots: [slot(1), slot(2), slot(3)],
             tick: 0,
+            light: win::taskbar_is_light(),
+            size: icon_size(),
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
-        SetTimer(hwnd, TIMER_ID, 1000, None);
+        SetTimer(hwnd, TIMER_SLOW, 1000, None);
+        SetTimer(hwnd, TIMER_FAST, 200, None);
         with_app(|a| a.update());
 
         let mut msg: MSG = std::mem::zeroed();
@@ -81,10 +97,18 @@ pub fn run(shared: Arc<Shared>) {
     }
 }
 
+fn icon_size() -> u32 {
+    unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER => {
-            with_app(|a| a.on_timer());
+            if wp == TIMER_FAST {
+                with_app(|a| a.update_mic());
+            } else {
+                with_app(|a| a.on_timer());
+            }
             0
         }
         WM_TRAY => {
@@ -129,6 +153,19 @@ fn describe(r: &Reading) -> String {
     }
 }
 
+fn describe_mic(m: &MicState) -> String {
+    let state = if !m.in_use {
+        "not in use"
+    } else if m.windows_muted {
+        "MUTED (in Windows)"
+    } else if m.muted {
+        "MUTED"
+    } else {
+        "live"
+    };
+    format!("{}: {}", m.name, state)
+}
+
 unsafe fn show_menu(hwnd: HWND) {
     let Some(lines) = with_app(|a| a.menu_lines()) else { return };
     let m = CreatePopupMenu();
@@ -167,6 +204,8 @@ impl App {
         if self.tick % 30 == 0 {
             self.bt = bluetooth::read();
         }
+        self.light = win::taskbar_is_light();
+        self.size = icon_size();
         self.update();
     }
 
@@ -203,6 +242,10 @@ impl App {
                 lines.push(format!("{} (Bluetooth)", describe(b)));
             }
         }
+        let mic = self.mic.lock().unwrap().clone();
+        if mic.present {
+            lines.push(describe_mic(&mic));
+        }
         if lines.is_empty() {
             lines.push("No supported device found".into());
         }
@@ -210,53 +253,47 @@ impl App {
     }
 
     fn update(&mut self) {
-        let light = win::taskbar_is_light();
-        let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
-        let readings = self.readings();
-        for (i, r) in readings.into_iter().enumerate() {
-            self.update_slot(i, r, light, size);
-        }
+        let [headset, mouse] = self.readings();
+        self.update_battery(HEADSET, Kind::Headset, headset);
+        self.update_battery(MOUSE, Kind::Mouse, mouse);
+        self.update_mic();
     }
 
-    fn update_slot(&mut self, i: usize, r: Option<Reading>, light: bool, size: u32) {
-        let hwnd = self.hwnd;
-        let font = self.font.as_ref();
-        let slot = &mut self.slots[i];
-        let Some(r) = r else {
-            if slot.added {
-                let nid = base_nid(hwnd, slot.id);
-                unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
-                slot.added = false;
-                slot.shown = None;
-            }
-            return;
-        };
-        let key = (r.clone(), light, size);
-        if slot.added && slot.shown.as_ref() == Some(&key) {
+    fn update_mic(&mut self) {
+        let m = self.mic.lock().unwrap().clone();
+        if !(m.present && m.in_use) {
+            self.show(MIC, None);
             return;
         }
+        let key = format!("{}|{}|{}|{}|{}", m.name, m.muted, m.windows_muted, self.light, self.size);
+        if self.is_shown(MIC, &key) {
+            return;
+        }
+        let pixels = icon::render_mic(self.icon_font.as_ref(), self.font.as_ref(), m.muted, self.light, self.size);
+        self.show(MIC, Some((key, pixels, describe_mic(&m))));
+    }
 
-        let pixels = icon::render(font, &r, slot.kind, light, size);
-        let hicon = win::make_icon(&pixels, size);
-        let mut nid = base_nid(hwnd, slot.id);
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        nid.uCallbackMessage = WM_TRAY;
-        nid.hIcon = hicon;
-        fill(&mut nid.szTip, &describe(&r));
-        unsafe {
-            if !slot.added || Shell_NotifyIconW(NIM_MODIFY, &nid) == 0 {
-                slot.added = Shell_NotifyIconW(NIM_ADD, &nid) != 0;
-            }
-            if !slot.hicon.is_null() {
-                DestroyIcon(slot.hicon);
+    fn is_shown(&self, i: usize, key: &str) -> bool {
+        self.slots[i].added && self.slots[i].shown.as_deref() == Some(key)
+    }
+
+    fn update_battery(&mut self, i: usize, kind: Kind, r: Option<Reading>) {
+        match &r {
+            None => self.show(i, None),
+            Some(r) => {
+                let key = format!("{r:?}|{}|{}", self.light, self.size);
+                if !self.is_shown(i, &key) {
+                    let pixels = icon::render(self.font.as_ref(), r, kind, self.light, self.size);
+                    self.show(i, Some((key, pixels, describe(r))));
+                }
             }
         }
-        slot.hicon = hicon;
-        slot.shown = Some(key);
 
         // Low-battery balloon, once per discharge.
+        let Some(r) = r else { return };
+        let (hwnd, slot) = (self.hwnd, &mut self.slots[i]);
         if let Some(p) = r.percent.filter(|_| !r.stale) {
-            if p <= LOW && !r.charging && !slot.low_warned {
+            if p <= LOW && !r.charging && !slot.low_warned && slot.added {
                 slot.low_warned = true;
                 let mut b = base_nid(hwnd, slot.id);
                 b.uFlags = NIF_INFO;
@@ -269,6 +306,37 @@ impl App {
                 slot.low_warned = false;
             }
         }
+    }
+
+    /// Adds, updates or removes a tray icon. `content` = (fingerprint, BGRA pixels, tooltip).
+    fn show(&mut self, i: usize, content: Option<(String, Vec<u8>, String)>) {
+        let (hwnd, size) = (self.hwnd, self.size);
+        let slot = &mut self.slots[i];
+        let Some((key, pixels, tip)) = content else {
+            if slot.added {
+                let nid = base_nid(hwnd, slot.id);
+                unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
+                slot.added = false;
+                slot.shown = None;
+            }
+            return;
+        };
+        let hicon = win::make_icon(&pixels, size);
+        let mut nid = base_nid(hwnd, slot.id);
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAY;
+        nid.hIcon = hicon;
+        fill(&mut nid.szTip, &tip);
+        unsafe {
+            if !slot.added || Shell_NotifyIconW(NIM_MODIFY, &nid) == 0 {
+                slot.added = Shell_NotifyIconW(NIM_ADD, &nid) != 0;
+            }
+            if !slot.hicon.is_null() {
+                DestroyIcon(slot.hicon);
+            }
+        }
+        slot.hicon = hicon;
+        slot.shown = Some(key);
     }
 
     fn remove_all(&mut self) {

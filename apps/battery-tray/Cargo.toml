@@ -11,6 +11,7 @@ ab_glyph = "0.2"
 hidapi.workspace = true
 logitech-centurion.workspace = true
 mchose-hid.workspace = true
+windows = { version = "0.101", features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_System_Variant", "Win32_Foundation"] }
 windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Devices_DeviceAndDriverInstallation",

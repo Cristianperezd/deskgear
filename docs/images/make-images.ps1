@@ -60,9 +60,9 @@ function Draw-Popup($g, $t, $x, $y, $w, $h) {
 }
 
 # ---------------------------------------------------------------- taskbar + tooltip
-function Make-Taskbar($theme, $headsetState, $mouseState, $tipFor, $tipText) {
+function Make-Taskbar($theme, $headsetState, $mouseState, $micState, $tipFor, $tipText) {
     $t = $themes[$theme]
-    $barH = 48 * $S; $w = 300 * $S; $tipSpace = 40 * $S; $h = $barH + $tipSpace
+    $barH = 48 * $S; $w = 330 * $S; $tipSpace = 40 * $S; $h = $barH + $tipSpace
     $bmp, $g = New-Canvas $w $h ([Drawing.Color]::Transparent)
     $g.FillRectangle((New-Object Drawing.SolidBrush $t.bar), 0, $tipSpace, $w, $barH)
     $fg = New-Object Drawing.SolidBrush $t.fg
@@ -73,8 +73,8 @@ function Make-Taskbar($theme, $headsetState, $mouseState, $tipFor, $tipText) {
     # overflow chevron
     $g.DrawString([string][char]0xE70E, $mdl, $fg, (New-Object Drawing.RectangleF $x, ($cy - $slot / 2), $slot, $slot), $sf); $x += $slot + 4 * $S
     $iconX = @{}
-    foreach ($kind in 'headset', 'mouse') {
-        $state = if ($kind -eq 'headset') { $headsetState } else { $mouseState }
+    foreach ($kind in "headset", "mouse", "mic") {
+        $state = switch ($kind) { "headset" { $headsetState } "mouse" { $mouseState } default { $micState } }
         $iconX[$kind] = $x
         if ($tipFor -eq $kind) {
             $g.FillPath((New-Object Drawing.SolidBrush $t.hover), (RoundRect ($x - 4 * $S) ($cy - 16 * $S) ($slot + 8 * $S) (32 * $S) (4 * $S)))
@@ -109,12 +109,13 @@ function Make-Menu($theme) {
     $items = @(
         @{ text = 'PRO X 2 LIGHTSPEED: 83%, ~41 h left'; info = $true },
         @{ text = 'MCHOSE K7 Ultra: 51% (charging)'; info = $true },
+        @{ text = 'Microphone (PRO X 2 LIGHTSPEED): live'; info = $true },
         @{ sep = $true },
         @{ text = 'Refresh now' },
         @{ text = 'Start with Windows'; check = $true },
         @{ text = 'Exit' }
     )
-    $w = 270 * $S; $itemH = 28 * $S; $sepH = 9 * $S; $pad = 6 * $S
+    $w = 300 * $S; $itemH = 28 * $S; $sepH = 9 * $S; $pad = 6 * $S
     $h = $pad * 2; foreach ($i in $items) { $h += if ($i.sep) { $sepH } else { $itemH } }
     $bmp, $g = New-Canvas ($w + 8 * $S) ($h + 8 * $S) ([Drawing.Color]::Transparent)
     Draw-Popup $g $t (2 * $S) (2 * $S) $w $h
@@ -160,8 +161,8 @@ function Make-States($theme) {
     $bmp.Save((Join-Path $out "states-$theme.png"), [Drawing.Imaging.ImageFormat]::Png)
 }
 
-Make-Taskbar 'dark' 'good' 'mid' 'headset' 'PRO X 2 LIGHTSPEED: 83%, ~41 h left'
-Make-Taskbar 'light' 'good' 'charging' 'mouse' 'MCHOSE K7 Ultra: 51% (charging)'
+Make-Taskbar 'dark' 'good' 'mid' 'muted' 'mic' 'Microphone (PRO X 2 LIGHTSPEED): MUTED'
+Make-Taskbar 'light' 'good' 'charging' 'live' 'mouse' 'MCHOSE K7 Ultra: 51% (charging)'
 foreach ($th in 'dark', 'light') { Make-Menu $th; Make-States $th }
 Remove-Item $tmp -Recurse -Force
 "Images written to $out"
