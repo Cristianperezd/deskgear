@@ -9,12 +9,14 @@ use mchose_hid::Receiver;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const HEADSET_POLL: Duration = Duration::from_secs(60);
 /// Faster while the value settles after unplugging, to notice when it stops moving.
 const HEADSET_POLL_SETTLING: Duration = Duration::from_secs(20);
 const RESCAN: Duration = Duration::from_secs(5);
+/// The worker loop runs every ~200 ms, so a wall-clock jump this big means the PC slept.
+const RESUME_GAP: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Reading {
@@ -71,8 +73,19 @@ fn worker(shared: Arc<Shared>) {
     let mut headset = HeadsetPoller::new();
     let mut mouse = MousePoller::new();
     let mut last_scan: Option<Instant> = None;
+    let mut last_wall = SystemTime::now();
 
     loop {
+        // After sleep the old HID handles can stay open but never answer again (writes still
+        // succeed, so nothing looks broken): reopen both receivers on resume.
+        let wall = SystemTime::now();
+        if wall.duration_since(last_wall).is_ok_and(|d| d > RESUME_GAP) {
+            crate::log::line("resumed from sleep, reopening the receivers");
+            headset.reopen(&mut api);
+            mouse.reopen(&mut api);
+        }
+        last_wall = wall;
+
         let now = Instant::now();
         if (headset.dev.is_none() || mouse.dev.is_none()) && last_scan.is_none_or(|t| now - t >= RESCAN) {
             last_scan = Some(now);
@@ -91,6 +104,9 @@ fn worker(shared: Arc<Shared>) {
 
         mouse.tick();
         headset.tick(); // blocks up to 200 ms waiting for headset reports
+        if std::mem::take(&mut headset.stale_handle) {
+            headset.reopen(&mut api);
+        }
         if headset.dev.is_none() {
             sleep(Duration::from_millis(200));
         }
@@ -108,6 +124,8 @@ struct HeadsetPoller {
     pending_since: Option<Instant>,
     battery: Tracker,
     off: bool,
+    /// No battery reply: the headset is off, or the handle went deaf. Reopen it to be sure.
+    stale_handle: bool,
 }
 
 impl HeadsetPoller {
@@ -119,7 +137,7 @@ impl HeadsetPoller {
             max_gap: Duration::from_secs(3 * 60),
             rated_hours: Some(model.rated_hours),
         };
-        HeadsetPoller { dev: None, next_poll: Instant::now(), pending_since: None, battery: Tracker::new(policy), off: false }
+        HeadsetPoller { dev: None, next_poll: Instant::now(), pending_since: None, battery: Tracker::new(policy), off: false, stale_handle: false }
     }
 
     fn attach(&mut self, dev: Option<Headset>) {
@@ -128,6 +146,21 @@ impl HeadsetPoller {
             self.next_poll = Instant::now();
             self.pending_since = None;
             self.off = false;
+        }
+    }
+
+    /// Swaps the device handle for a fresh one, keeping the on/off state.
+    fn reopen(&mut self, api: &mut HidApi) {
+        if self.dev.is_none() {
+            return; // the regular rescan attaches it
+        }
+        self.dev = None; // close the old handle first
+        let _ = api.refresh_devices();
+        self.dev = Headset::open(api);
+        self.next_poll = Instant::now();
+        self.pending_since = None;
+        if self.dev.is_none() {
+            self.battery.reset();
         }
     }
 
@@ -166,9 +199,13 @@ impl HeadsetPoller {
 
         // The receiver acks requests itself; no battery reply means the headset is off.
         if self.pending_since.is_some_and(|t| t.elapsed() > Duration::from_secs(5)) {
+            if !self.off {
+                crate::log::line("headset: no answer, off (reopening the receiver to be sure)");
+            }
             self.pending_since = None;
             self.off = true;
             self.battery.reset();
+            self.stale_handle = true;
         }
     }
 
@@ -245,6 +282,16 @@ impl MousePoller {
             self.dev = Some(d);
             self.next_poll = Instant::now();
         }
+    }
+
+    /// Swaps the receiver handle for a fresh one, keeping the last reading.
+    fn reopen(&mut self, api: &mut HidApi) {
+        if self.dev.is_none() {
+            return;
+        }
+        self.dev = None;
+        let _ = api.refresh_devices();
+        self.attach(Receiver::open(api));
     }
 
     /// True when the cursor moved since the last call (i.e. the mouse is awake and talking).
