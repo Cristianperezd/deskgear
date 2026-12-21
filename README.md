@@ -10,7 +10,7 @@ No G HUB, no vendor app. It talks to the devices directly.
 <a href="#install"><img alt="Windows 10 | 11" src="https://img.shields.io/badge/Windows_10_%7C_11-21262d?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCc+PHBhdGggZmlsbD0nIzRjYzJmZicgZD0nTTAgMGgxMS40djExLjRIMHpNMTIuNiAwSDI0djExLjRIMTIuNnpNMCAxMi42aDExLjRWMjRIMHpNMTIuNiAxMi42SDI0VjI0SDEyLjZ6Jy8+PC9zdmc+"></a>
 <a href="#for-developers"><img alt="Rust" src="https://img.shields.io/badge/Rust-21262d?style=for-the-badge&logo=rust&logoColor=dea584"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/MIT_License-21262d?style=for-the-badge&logo=opensourceinitiative&logoColor=3fb950"></a>
-<img alt="~400 KB, 3 MB RAM" src="https://img.shields.io/badge/~400_KB_·_3_MB_RAM-21262d?style=for-the-badge">
+<img alt="~600 KB, 5 MB RAM" src="https://img.shields.io/badge/~600_KB_·_5_MB_RAM-21262d?style=for-the-badge">
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/taskbar-dark.png">
@@ -32,7 +32,7 @@ No G HUB, no vendor app. It talks to the devices directly.
 - ⏱️ **Time left from your usage:** the tooltip starts with the rated battery life, then learns how fast *your* battery actually drains.
 - 🔔 **Low battery:** one notification when a device drops to 15%.
 - 🌗 **Follows your taskbar theme,** light or dark.
-- 🪶 **Tiny:** one ~400 KB native exe using about 3 MB of memory. No services, no runtime.
+- 🪶 **Tiny:** one ~600 KB native exe using about 5 MB of private memory. No services, no runtime.
 - 🔒 **Read-only:** it only reads battery data and never changes device settings.
 - ⬆️ **Updates itself:** a notification when a new release is out, and one click to install it (checksum-verified). Only GitHub is contacted; the daily check can be turned off in the menu.
 - 🧩 **Only what you have:** devices that aren't connected get no icon.
