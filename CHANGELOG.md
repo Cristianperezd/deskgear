@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 Versions follow [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.1.3] - 2026-12-21
+
+### Fixed
+- The headset's battery no longer disappears until a restart after the PC wakes from sleep.
+  The receiver's old handle could stay open without ever answering again, so deskgear now
+  reopens the receivers on resume, and the headset's receiver whenever it stops answering.
+- README: current size and memory use.
+
 ## [0.1.2] - 2026-12-11
 
 ### Added
@@ -52,6 +60,7 @@ First public version.
 - `docs/PROTOCOLS.md` with the byte-level protocols and hardware captures.
 - CI on Windows: build, tests and clippy.
 
+[0.1.3]: https://github.com/Cristianperezd/deskgear/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Cristianperezd/deskgear/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Cristianperezd/deskgear/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Cristianperezd/deskgear/releases/tag/v0.1.0
