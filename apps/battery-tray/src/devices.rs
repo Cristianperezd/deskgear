@@ -82,6 +82,7 @@ fn worker(shared: Arc<Shared>) {
         if wall.duration_since(last_wall).is_ok_and(|d| d > RESUME_GAP) {
             crate::log::line("resumed from sleep, reopening the receivers");
             headset.reopen(&mut api);
+            headset.next_poll = Instant::now();
             mouse.reopen(&mut api);
         }
         last_wall = wall;
@@ -149,7 +150,7 @@ impl HeadsetPoller {
         }
     }
 
-    /// Swaps the device handle for a fresh one, keeping the on/off state.
+    /// Swaps the device handle for a fresh one, keeping the on/off state and the poll schedule.
     fn reopen(&mut self, api: &mut HidApi) {
         if self.dev.is_none() {
             return; // the regular rescan attaches it
@@ -157,7 +158,6 @@ impl HeadsetPoller {
         self.dev = None; // close the old handle first
         let _ = api.refresh_devices();
         self.dev = Headset::open(api);
-        self.next_poll = Instant::now();
         self.pending_since = None;
         if self.dev.is_none() {
             self.battery.reset();
@@ -202,11 +202,21 @@ impl HeadsetPoller {
             if !self.off {
                 crate::log::line("headset: no answer, off (reopening the receiver to be sure)");
             }
-            self.pending_since = None;
-            self.off = true;
-            self.battery.reset();
-            self.stale_handle = true;
+            self.no_answer(Instant::now());
         }
+    }
+
+    /// Marks the headset as off and asks for a fresh handle. Only the first miss is checked
+    /// again right away: a headset that is really off keeps the normal poll interval, or the
+    /// receiver would be reopened every few seconds for as long as it stays off.
+    fn no_answer(&mut self, now: Instant) {
+        if !self.off {
+            self.next_poll = now;
+        }
+        self.pending_since = None;
+        self.off = true;
+        self.battery.reset();
+        self.stale_handle = true;
     }
 
     fn disconnect(&mut self) {
@@ -383,5 +393,27 @@ impl MousePoller {
             _ => r.status = "move the mouse to read it".into(),
         }
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silent_headset_is_rechecked_once_then_at_the_normal_pace() {
+        let mut h = HeadsetPoller::new();
+        let now = Instant::now();
+        let scheduled = now + HEADSET_POLL;
+
+        h.next_poll = scheduled;
+        h.no_answer(now);
+        assert!(h.off && h.stale_handle);
+        assert_eq!(h.next_poll, now); // could be a deaf handle: ask again on a fresh one
+
+        h.next_poll = scheduled;
+        h.no_answer(now);
+        assert!(h.off && h.stale_handle);
+        assert_eq!(h.next_poll, scheduled); // really off
     }
 }
