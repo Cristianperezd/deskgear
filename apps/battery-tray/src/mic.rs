@@ -66,10 +66,11 @@ unsafe fn run(state: &Mutex<MicState>) {
             Err(_) => sleep(RESCAN_EVERY),
         }
     };
+    let mut last_signal = None;
     loop {
         match find_endpoint(&enumerator) {
             Some(ep) => {
-                if monitor(&ep, state).is_err() {
+                if monitor(&ep, state, &mut last_signal).is_err() {
                     // The endpoint went away (e.g. unplugged): drop its stale state and wait a
                     // moment, so an endpoint that keeps failing doesn't turn this into a busy loop.
                     *state.lock().unwrap() = MicState::default();
@@ -85,34 +86,22 @@ unsafe fn run(state: &Mutex<MicState>) {
 }
 
 /// Watches one endpoint until it errors (unplugged) or it's time to look for a better one.
-unsafe fn monitor(ep: &Endpoint, state: &Mutex<MicState>) -> windows::core::Result<()> {
+unsafe fn monitor(ep: &Endpoint, state: &Mutex<MicState>, last_signal: &mut Option<Instant>) -> windows::core::Result<()> {
     let started = Instant::now();
-    // We come back here every RESCAN_EVERY; carry the state over so a muted mic doesn't
-    // flash "live" for a moment on each rescan.
-    let prev = state.lock().unwrap().clone();
-    let same = prev.present && prev.name == ep.name;
-    let mut in_use = same && prev.in_use;
-    let mut last_signal = if same && prev.muted && !prev.windows_muted {
-        started.checked_sub(MUTED_AFTER).unwrap_or(started)
-    } else {
-        started
-    };
+    // Keep even a partial stretch of silence across the periodic endpoint scan.
+    *last_signal = resume_signal(&state.lock().unwrap(), &ep.name, *last_signal);
+    let mut in_use = false;
     let mut sessions_checked: Option<Instant> = None;
     while started.elapsed() < RESCAN_EVERY {
         let now = Instant::now();
         if sessions_checked.is_none_or(|t| now - t >= SESSIONS_EVERY) {
             sessions_checked = Some(now);
-            let was = in_use;
             in_use = any_session_active(&ep.sessions)?;
-            if in_use && !was {
-                last_signal = now; // give the meter a moment before calling it "muted"
-            }
         }
-        if ep.meter.GetPeakValue()? > 0.0 {
-            last_signal = now;
-        }
-        let windows_muted = ep.volume.GetMute()?.as_bool();
-        let muted = in_use && (windows_muted || now - last_signal >= MUTED_AFTER);
+        let peak = if in_use { Some(ep.meter.GetPeakValue()?) } else { None };
+        let silent = silent_for_mute(last_signal, now, peak);
+        let windows_muted = in_use && ep.volume.GetMute()?.as_bool();
+        let muted = windows_muted || silent;
         let new = MicState { name: ep.name.clone(), present: true, in_use, muted, windows_muted };
         {
             let mut s = state.lock().unwrap();
@@ -123,9 +112,26 @@ unsafe fn monitor(ep: &Endpoint, state: &Mutex<MicState>) -> windows::core::Resu
                 *s = new;
             }
         }
-        sleep(SAMPLE_EVERY);
+        sleep(if in_use { SAMPLE_EVERY } else { SESSIONS_EVERY });
     }
     Ok(())
+}
+
+fn resume_signal(prev: &MicState, name: &str, signal: Option<Instant>) -> Option<Instant> {
+    signal.filter(|_| prev.in_use && prev.name == name)
+}
+
+/// No active session means the meter has no data. Give each new session a full
+/// MUTED_AFTER interval before treating digital silence as a hardware mute.
+fn silent_for_mute(last_signal: &mut Option<Instant>, now: Instant, peak: Option<f32>) -> bool {
+    let Some(peak) = peak else {
+        *last_signal = None;
+        return false;
+    };
+    if peak > 0.0 {
+        *last_signal = Some(now);
+    }
+    now - *last_signal.get_or_insert(now) >= MUTED_AFTER
 }
 
 unsafe fn any_session_active(sessions: &IAudioSessionManager2) -> windows::core::Result<bool> {
@@ -172,4 +178,31 @@ unsafe fn device_name(dev: &IMMDevice) -> Option<String> {
     let store = dev.OpenPropertyStore(STGM_READ).ok()?;
     let value = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
     PropVariantToBSTR(&value).ok().map(|b| String::from_utf16_lossy(&b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rescan_keeps_partial_silence() {
+        let start = Instant::now();
+        let mut signal = None;
+        assert!(!silent_for_mute(&mut signal, start, Some(0.1)));
+        let scan = start + Duration::from_millis(700);
+        assert!(!silent_for_mute(&mut signal, scan, Some(0.0)));
+        let prev = MicState { name: "mic".into(), present: true, in_use: true, ..Default::default() };
+        assert_eq!(resume_signal(&prev, "other", signal), None);
+        signal = resume_signal(&prev, "mic", signal);
+        assert!(silent_for_mute(&mut signal, scan + SAMPLE_EVERY, Some(0.0)));
+        assert!(!silent_for_mute(&mut signal, scan + SAMPLE_EVERY * 2, Some(1e-7)));
+    }
+
+    #[test]
+    fn idle_time_does_not_count_as_silence() {
+        let start = Instant::now();
+        let mut signal = Some(start);
+        assert!(!silent_for_mute(&mut signal, start + MUTED_AFTER, None));
+        assert!(!silent_for_mute(&mut signal, start + RESCAN_EVERY, Some(0.0)));
+    }
 }

@@ -205,7 +205,7 @@ impl Learned {
     }
 
     fn hours_per_percent(&self) -> Option<f64> {
-        (self.drop >= LEARN_MIN_DROP && self.hours >= LEARN_MIN_HOURS).then(|| self.hours / self.drop)
+        (self.drop >= LEARN_MIN_DROP && self.hours >= LEARN_MIN_HOURS).then_some(self.hours / self.drop)
     }
 
     fn path() -> Option<std::path::PathBuf> {

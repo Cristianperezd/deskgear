@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 Versions follow [Semantic Versioning](https://semver.org/) and the format is based on
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Changed
+- While the microphone is idle, deskgear checks for active sessions once a second and
+  skips the ten peak and mute checks per second used during calls.
+
+### Fixed
+- Rescanning the same microphone during a call no longer restarts the 800 ms silence
+  timer and delays the hardware mute indicator.
+
 ## [0.1.3] - 2026-12-21
 
 ### Fixed
@@ -60,6 +70,7 @@ First public version.
 - `docs/PROTOCOLS.md` with the byte-level protocols and hardware captures.
 - CI on Windows: build, tests and clippy.
 
+[Unreleased]: https://github.com/Cristianperezd/deskgear/compare/v0.1.3...HEAD
 [0.1.3]: https://github.com/Cristianperezd/deskgear/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Cristianperezd/deskgear/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Cristianperezd/deskgear/compare/v0.1.0...v0.1.1

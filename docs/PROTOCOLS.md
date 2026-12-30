@@ -118,8 +118,8 @@ The VID/PID belong to the mouse itself: `3837:4150` is the K7 Ultra. A decoded V
 
 1. Pick the capture endpoint: one whose name contains `PRO X 2`, otherwise the default communications mic. Virtual mics (NVIDIA Broadcast, Voicemeeter, …) are skipped, because they gate silence to exact zero themselves.
 2. Every second, check `IAudioSessionManager2` for an **active capture session**, meaning some app is using the mic. The endpoint meter only carries data while a stream is running, so the state only means something then.
-3. Every 100 ms, read `IAudioMeterInformation::GetPeakValue()`. If the peak stays `0.0` for 800 ms, the mic is **muted**; any non-zero peak means **live**. `IAudioEndpointVolume::GetMute()` (the Windows mute) also counts as muted.
+3. Only while a session is active, every 100 ms read `IAudioMeterInformation::GetPeakValue()`. If the peak stays `0.0` for 800 ms, the mic is **muted**; any non-zero peak means **live**. `IAudioEndpointVolume::GetMute()` (the Windows mute) also counts as muted.
 
-deskgear never opens a capture stream itself, so the Windows "microphone in use" indicator isn't triggered by it. Cost: about 0.01% CPU.
+deskgear never opens a capture stream itself, so the Windows "microphone in use" indicator isn't triggered by it. While idle, the monitor wakes once a second to check for active sessions. A rescan of the same active microphone keeps the silence timer running.
 
 **Limits:** app-level mutes (Discord, Teams, …) can't be seen, because the mic keeps sending audio to the app.
