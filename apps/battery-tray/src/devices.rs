@@ -25,6 +25,9 @@ pub struct Reading {
     pub present: bool,
     pub percent: Option<u8>,
     pub charging: bool,
+    /// The device was charging when it last answered, but that was a while ago: `charging` is
+    /// no longer claimed, and it may or may not still be on the charger.
+    pub charge_unknown: bool,
     /// Draw a charging glyph instead of the number (the device's figure is inflated while
     /// charging; `percent` still holds it for the tooltip).
     pub bolt: bool,
@@ -384,7 +387,8 @@ impl MousePoller {
                 r.apply(self.battery.view());
                 r.stale = age >= MOUSE_STALE_AFTER;
                 // Don't keep claiming "charging" long after we last heard from the mouse.
-                r.charging &= age < Duration::from_secs(3 * 60);
+                r.charge_unknown = r.charging && age >= Duration::from_secs(3 * 60);
+                r.charging &= !r.charge_unknown;
                 if r.stale {
                     r.hours_left = None;
                     r.status = format!("no answer for {} min, last reading", age.as_secs() / 60);

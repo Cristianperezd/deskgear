@@ -67,6 +67,7 @@ How the tray app handles this (`apps/battery-tray/src/battery.rs`):
 - **While charging,** it shows ⚡ instead of the reported figure.
 - **After unplugging,** it polls every 20 s and marks the value as *settling* (faded). Settling ends once the value has held for 2 minutes, but no earlier than 3 minutes after unplugging, and after 15 minutes at the latest.
 - **While discharging,** the shown value never rises. A rise is only believed when it is at least 5 points and seen 3 times in a row.
+- **No "charged" notification.** 100% can appear long before the battery is full, and no "full" value of the state byte is known (only `0`, `1` and `2`).
 - **Time left** comes from the observed drop over continuous use. A pair of readings more than 3 minutes apart (10 minutes for the mouse) doesn't count. Roughly the last 60 h of use is kept. The rated 50 h is used until at least 8 points of drop over 2 h have been seen.
 
 ---
@@ -105,6 +106,7 @@ The VID/PID belong to the mouse itself: `3837:4150` is the K7 Ultra. A decoded V
 
 - **Idle mice rarely answer.** The mouse only talks to its receiver while it moves, plus an occasional keep-alive. Over 40 queries: about 5 out of 8 answered while the mouse was moving, and about 5 out of 32 while it was still. Keep the last value and retry, ideally right after the cursor moves.
 - **MagDock charging:** the dock (`3837:1012`) doesn't create a new USB path for the mouse. The charging flag comes through the receiver as shown above. The mouse reports `charging = 1` a few seconds after touching the dock contacts. Polling every ~3 s right after it is put down catches this in about 4–7 s.
+- **Percentage while charging:** the mouse read the same just before, during and just after a short stay on the dock (51%), so it isn't inflated the way the headset's is. The "charged" notification relies on this and on the charging flag. The moment it reaches 100% on the dock has not been captured, nor whether the flag stays at `1` once full, so deskgear also accepts 100% in the first reading after the flag clears.
 
 ---
 

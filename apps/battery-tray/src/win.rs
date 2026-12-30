@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Registry::*;
-use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
+use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, SystemParametersInfoW, HICON, ICONINFO, SPI_GETMESSAGEDURATION};
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -16,6 +16,13 @@ pub fn fill(dst: &mut [u16], s: &str) {
     for (i, c) in s.encode_utf16().take(dst.len() - 1).enumerate() {
         dst[i] = c;
     }
+}
+
+/// How long Windows keeps a notification on screen (5 s unless changed in Accessibility).
+pub fn notification_time() -> std::time::Duration {
+    let mut secs = 0u32;
+    unsafe { SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, &mut secs as *mut u32 as *mut c_void, 0) };
+    std::time::Duration::from_secs(secs.clamp(5, 300) as u64)
 }
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -54,18 +61,26 @@ fn settings_path() -> Option<std::path::PathBuf> {
     Some(std::env::current_exe().ok()?.with_file_name("settings.txt"))
 }
 
-/// Daily update check, on unless `check_updates=false` is in `settings.txt` next to the exe.
-pub fn update_check_enabled() -> bool {
-    let text = settings_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    !text.lines().any(|l| l.replace(' ', "") == "check_updates=false")
+/// `settings.txt` next to the exe: one `key=value` line per setting.
+pub fn read_settings() -> String {
+    settings_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default()
 }
 
-pub fn set_update_check(on: bool) {
-    let Some(path) = settings_path() else { return };
-    let old = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut out: String = old.lines().filter(|l| !l.replace(' ', "").starts_with("check_updates=")).map(|l| format!("{l}\n")).collect();
-    out += &format!("check_updates={on}\n");
-    let _ = std::fs::write(path, out);
+pub fn save_setting(key: &str, value: &str) {
+    if let Some(path) = settings_path() {
+        let _ = std::fs::write(path, with_setting(&read_settings(), key, value));
+    }
+}
+
+pub fn setting(text: &str, key: &str) -> Option<String> {
+    text.lines().rev().find_map(|l| Some(l.replace(' ', "").strip_prefix(key)?.strip_prefix('=')?.to_string()))
+}
+
+/// `text` with `key` set to `value`, keeping every other line.
+fn with_setting(text: &str, key: &str, value: &str) -> String {
+    let mut out: String = text.lines().filter(|l| setting(l, key).is_none()).map(|l| format!("{l}\n")).collect();
+    out += &format!("{key}={value}\n");
+    out
 }
 
 /// Builds an HICON from straight-alpha BGRA pixels.
@@ -94,5 +109,20 @@ pub fn make_icon(bgra: &[u8], size: u32) -> HICON {
         DeleteObject(color);
         DeleteObject(mask);
         icon
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{setting, with_setting};
+
+    #[test]
+    fn settings_keep_the_other_lines() {
+        let old = "check_updates = false\nfuture=1\n";
+        assert_eq!(setting(old, "check_updates").as_deref(), Some("false"));
+        assert_eq!(setting(old, "low_battery"), None);
+        let new = with_setting(old, "low_battery", "20");
+        assert_eq!(new, "check_updates = false\nfuture=1\nlow_battery=20\n");
+        assert_eq!(with_setting(&new, "low_battery", "off"), "check_updates = false\nfuture=1\nlow_battery=off\n");
     }
 }

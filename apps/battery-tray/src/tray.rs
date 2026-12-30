@@ -1,10 +1,11 @@
 //! Notification-area UI: one icon per device (headset, mouse, microphone), tooltips,
-//! right-click menu and the low-battery balloon.
+//! right-click menu and notifications.
 
 use crate::bluetooth;
 use crate::devices::{Reading, Shared};
-use crate::icon::{self, Kind, LOW};
+use crate::icon::{self, Kind};
 use crate::mic::MicState;
+use crate::notify::{Balloon, Notifier, Queue, LOW_LEVELS};
 use crate::update::{self, format_version, Release};
 use crate::win::{self, fill, wide};
 use ab_glyph::FontVec;
@@ -28,6 +29,10 @@ const ID_UPDATE: i32 = 4;
 const ID_NOTES: i32 = 5;
 const ID_CHECK: i32 = 6;
 const ID_AUTO_CHECK: i32 = 7;
+const ID_CHARGED: i32 = 8;
+/// First of the low battery levels: this one is off, then one per `LOW_LEVELS`.
+const ID_LOW_OFF: i32 = 20;
+const ID_LOW_LAST: i32 = ID_LOW_OFF + LOW_LEVELS.len() as i32;
 
 /// Posted by the update thread: check finished (`wparam` 1 = asked from the menu).
 const WM_UPDATE_CHECKED: u32 = WM_APP + 2;
@@ -63,7 +68,6 @@ struct Slot {
     /// Fingerprint of what's currently shown, to skip redundant redraws.
     shown: Option<String>,
     hicon: HICON,
-    low_warned: bool,
 }
 
 struct App {
@@ -78,6 +82,8 @@ struct App {
     light: bool,
     size: u32,
     updates: Updates,
+    notifier: Notifier,
+    balloons: Queue,
 }
 
 /// State of the update check, shared with its background thread.
@@ -104,7 +110,7 @@ pub fn run(shared: Arc<Shared>, mic: Arc<Mutex<MicState>>) {
         let hwnd = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), hinst, null());
         TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
 
-        let slot = |id| Slot { id, added: false, shown: None, hicon: null_mut(), low_warned: false };
+        let slot = |id| Slot { id, added: false, shown: None, hicon: null_mut() };
         let app = App {
             hwnd,
             shared,
@@ -120,10 +126,12 @@ pub fn run(shared: Arc<Shared>, mic: Arc<Mutex<MicState>>) {
                 available: Arc::new(Mutex::new(None)),
                 error: Arc::new(Mutex::new(None)),
                 busy: Arc::new(AtomicBool::new(false)),
-                auto: win::update_check_enabled(),
+                auto: win::setting(&win::read_settings(), "check_updates").as_deref() != Some("false"),
                 next_auto: Instant::now() + FIRST_CHECK_AFTER,
                 announced: None,
             },
+            notifier: Notifier::load(),
+            balloons: Queue::default(),
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
         SetTimer(hwnd, TIMER_SLOW, 1000, None);
@@ -158,7 +166,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     with_app(|a| a.refresh());
                 }
                 NIN_BALLOONUSERCLICK => {
-                    if let Some(Some(r)) = with_app(|a| a.updates.available.lock().unwrap().clone()) {
+                    let release = with_app(|a| if a.balloons.offers_update() { a.updates.available.lock().unwrap().clone() } else { None });
+                    if let Some(Some(r)) = release {
                         confirm_update(hwnd, r);
                     }
                 }
@@ -177,7 +186,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             with_app(|a| {
                 let e = a.updates.error.lock().unwrap().take().unwrap_or_default();
-                a.balloon("Update failed", &e, false);
+                a.balloon(Balloon { title: "Update failed", text: e, warning: true, ..Default::default() });
             });
             0
         }
@@ -242,6 +251,23 @@ fn describe_mic(m: &MicState) -> String {
     format!("{}: {}", m.name, state)
 }
 
+unsafe fn notifications_menu(low: Option<u8>, charged: bool) -> HMENU {
+    let m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, ID_LOW_OFF as usize, wide("Low battery: off").as_ptr());
+    let mut current = ID_LOW_OFF;
+    for (id, level) in (ID_LOW_OFF + 1..).zip(LOW_LEVELS) {
+        AppendMenuW(m, MF_STRING, id as usize, wide(&format!("Low battery: {level}%")).as_ptr());
+        if low == Some(level) {
+            current = id;
+        }
+    }
+    CheckMenuRadioItem(m, ID_LOW_OFF as u32, ID_LOW_LAST as u32, current as u32, MF_BYCOMMAND);
+    AppendMenuW(m, MF_SEPARATOR, 0, null());
+    let check = if charged { MF_CHECKED } else { MF_UNCHECKED };
+    AppendMenuW(m, MF_STRING | check, ID_CHARGED as usize, wide("Mouse charged").as_ptr());
+    m
+}
+
 unsafe fn show_menu(hwnd: HWND) {
     let Some(lines) = with_app(|a| a.menu_lines()) else { return };
     let m = CreatePopupMenu();
@@ -260,6 +286,8 @@ unsafe fn show_menu(hwnd: HWND) {
     AppendMenuW(m, MF_STRING, ID_REFRESH as usize, wide("Refresh now").as_ptr());
     let check = if win::autostart_enabled() { MF_CHECKED } else { MF_UNCHECKED };
     AppendMenuW(m, MF_STRING | check, ID_STARTUP as usize, wide("Start with Windows").as_ptr());
+    let (low, charged) = with_app(|a| (a.notifier.low_level, a.notifier.charged)).unwrap_or_default();
+    AppendMenuW(m, MF_POPUP, notifications_menu(low, charged) as usize, wide("Battery notifications").as_ptr());
     let check_label = format!("Check for updates now (v{})", env!("CARGO_PKG_VERSION"));
     AppendMenuW(m, MF_STRING | if busy { MF_GRAYED } else { 0 }, ID_CHECK as usize, wide(&check_label).as_ptr());
     let auto_flag = if auto { MF_CHECKED } else { MF_UNCHECKED };
@@ -294,8 +322,15 @@ unsafe fn show_menu(hwnd: HWND) {
         ID_AUTO_CHECK => {
             with_app(|a| {
                 a.updates.auto = !a.updates.auto;
-                win::set_update_check(a.updates.auto);
+                win::save_setting("check_updates", &a.updates.auto.to_string());
             });
+        }
+        ID_CHARGED => {
+            with_app(|a| a.notifier.set_charged(!a.notifier.charged));
+        }
+        ID_LOW_OFF..=ID_LOW_LAST => {
+            let level = LOW_LEVELS.iter().copied().nth((cmd - ID_LOW_OFF - 1) as usize);
+            with_app(|a| a.notifier.set_low_level(level));
         }
         ID_EXIT => {
             with_app(|a| a.remove_all());
@@ -318,6 +353,7 @@ impl App {
         self.light = win::taskbar_is_light();
         self.size = icon_size();
         self.update();
+        self.show_next_balloon();
     }
 
     fn refresh(&mut self) {
@@ -400,21 +436,10 @@ impl App {
             }
         }
 
-        // Low-battery balloon, once per discharge.
         let Some(r) = r else { return };
-        let (hwnd, slot) = (self.hwnd, &mut self.slots[i]);
-        if let Some(p) = r.percent.filter(|_| !r.stale) {
-            if p <= LOW && !r.charging && !slot.low_warned && slot.added {
-                slot.low_warned = true;
-                let mut b = base_nid(hwnd, slot.id);
-                b.uFlags = NIF_INFO;
-                b.dwInfoFlags = NIIF_WARNING;
-                fill(&mut b.szInfoTitle, "Battery low");
-                fill(&mut b.szInfo, &format!("{} is at {}%", r.name, p));
-                unsafe { Shell_NotifyIconW(NIM_MODIFY, &b) };
-            }
-            if r.charging || p > LOW + 5 {
-                slot.low_warned = false;
+        if self.slots[i].added {
+            if let Some(b) = self.notifier.check(&r, i) {
+                self.balloon(b);
             }
         }
     }
@@ -472,29 +497,37 @@ impl App {
         let error = self.updates.error.lock().unwrap().take();
         let available = self.updates.available.lock().unwrap().clone();
         match (available, error) {
-            (_, Some(e)) if manual => self.balloon("Could not check for updates", &e, false),
+            (_, Some(e)) if manual => self.balloon(Balloon { title: "Could not check for updates", text: e, warning: true, ..Default::default() }),
             (Some(r), _) if manual || self.updates.announced != Some(r.version) => {
                 self.updates.announced = Some(r.version);
                 let text = format!("Version {} is available. Click here, or use the menu, to update.", format_version(r.version));
-                self.balloon("deskgear update", &text, true);
+                self.balloon(Balloon { title: "deskgear update", text, offers_update: true, ..Default::default() });
             }
             (None, None) if manual => {
                 let text = format!("deskgear {} is the latest version.", env!("CARGO_PKG_VERSION"));
-                self.balloon("Up to date", &text, true);
+                self.balloon(Balloon { title: "Up to date", text, ..Default::default() });
             }
             _ => {}
         }
     }
 
-    /// Shows a notification on the first visible icon (there must be one to anchor it).
-    fn balloon(&mut self, title: &str, text: &str, info: bool) {
-        let hwnd = self.hwnd;
-        let Some(slot) = self.slots.iter().find(|s| s.added) else { return };
-        let mut b = base_nid(hwnd, slot.id);
+    /// Queues a notification: Windows replaces the one on screen when another arrives.
+    fn balloon(&mut self, b: Balloon) {
+        self.balloons.push(b);
+        self.show_next_balloon();
+    }
+
+    /// Shows the next queued notification once the previous one has had its time, on its
+    /// device's icon or else the first visible one (there must be one to anchor it).
+    fn show_next_balloon(&mut self) {
+        let Some(visible) = self.slots.iter().position(|s| s.added) else { return };
+        let Some(next) = self.balloons.next(Instant::now(), win::notification_time()) else { return };
+        let slot = if self.slots[next.slot].added { next.slot } else { visible };
+        let mut b = base_nid(self.hwnd, self.slots[slot].id);
         b.uFlags = NIF_INFO;
-        b.dwInfoFlags = if info { NIIF_INFO } else { NIIF_WARNING };
-        fill(&mut b.szInfoTitle, title);
-        fill(&mut b.szInfo, text);
+        b.dwInfoFlags = if next.warning { NIIF_WARNING } else { NIIF_INFO };
+        fill(&mut b.szInfoTitle, next.title);
+        fill(&mut b.szInfo, &next.text);
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &b) };
     }
 

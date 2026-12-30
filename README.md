@@ -30,7 +30,7 @@ No G HUB, no vendor app. It talks to the devices directly.
 - 🔵 **Charging:** the bar turns blue, including on a charging dock. The headset shows ⚡ instead of a number, because its own figure is inflated while plugged in.
 - 📉 **Honest numbers:** small voltage upticks are ignored, so the level only goes down while in use. After unplugging the headset, the number stays faded until it settles at its real value.
 - ⏱️ **Time left from your usage:** the tooltip starts with the rated battery life, then learns how fast *your* battery actually drains.
-- 🔔 **Low battery:** one notification when a device drops to 15%.
+- 🔔 **Battery notifications:** one when a device drops to 15% (or 10, 20, 30%, or off) and, if you turn it on, one when the mouse is charged.
 - 🌗 **Follows your taskbar theme,** light or dark.
 - 🪶 **Tiny:** one ~600 KB native exe using about 5 MB of private memory. No services, no runtime.
 - 🔒 **Read-only:** it only reads battery data and never changes device settings.
@@ -54,6 +54,15 @@ No G HUB, no vendor app. It talks to the devices directly.
 | faded number | headset just unplugged, the value is still settling |
 | ⬜ Grey | no answer for a long time, so this is the last reading |
 | `–` | device off, or no reading yet |
+
+### Battery notifications
+
+Right-click → **Battery notifications**:
+
+- **Low battery:** off, 10%, 15% (default), 20% or 30%. You get one warning per discharge. It isn't repeated after a restart, sleep, a reconnection or a small voltage uptick; the level has to rise by more than 5 points first. The icon colours don't change with this setting.
+- **Mouse charged** (off by default): one notification when the mouse reports 100% after charging. Not available for the headset, whose percentage is too high while plugged in and which doesn't report when it is full, nor for Bluetooth devices, because Windows only gives deskgear their percentage.
+
+After unplugging the headset, a low battery warning waits until its value has settled.
 
 ### Mic mute indicator
 
@@ -88,7 +97,7 @@ Have another device? See [`docs/PROTOCOLS.md`](docs/PROTOCOLS.md) for how suppor
 
 Requires Windows 10 or 11 (x64).
 
-**Download:** get [`deskgear-battery.exe`](https://github.com/Cristianperezd/deskgear/releases/latest/download/deskgear-battery.exe) from the [latest release](https://github.com/Cristianperezd/deskgear/releases/latest), put it in a folder of its own (for example `%LOCALAPPDATA%\deskgear`) and run it. Turn on **Start with Windows** from its right-click menu. Its log and learned battery rates are kept next to the exe.
+**Download:** get [`deskgear-battery.exe`](https://github.com/Cristianperezd/deskgear/releases/latest/download/deskgear-battery.exe) from the [latest release](https://github.com/Cristianperezd/deskgear/releases/latest), put it in a folder of its own (for example `%LOCALAPPDATA%\deskgear`) and run it. Turn on **Start with Windows** from its right-click menu. Its settings, log, learned battery rates and the notifications already shown are kept next to the exe.
 
 > [!NOTE]
 > The exe is not code-signed, so Windows SmartScreen may warn on first launch. Select **More info → Run anyway**. `SHA256SUMS.txt` in the release lets you check the download.
