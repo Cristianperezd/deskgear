@@ -1,11 +1,11 @@
 //! Notification-area UI: one icon per device (headset, mouse, microphone), tooltips,
-//! right-click menu and the low-battery balloon.
+//! right-click menu and notifications.
 
 use crate::bluetooth;
 use crate::devices::{Reading, Shared};
-use crate::icon::{self, Kind, LOW};
+use crate::icon::{self, Kind};
 use crate::mic::MicState;
-use crate::notify::{Balloon, Queue};
+use crate::notify::{Balloon, Notifier, Queue, LOW_LEVELS};
 use crate::update::{self, format_version, Release};
 use crate::win::{self, fill, wide};
 use ab_glyph::FontVec;
@@ -29,6 +29,10 @@ const ID_UPDATE: i32 = 4;
 const ID_NOTES: i32 = 5;
 const ID_CHECK: i32 = 6;
 const ID_AUTO_CHECK: i32 = 7;
+const ID_CHARGED: i32 = 8;
+/// First of the low battery levels: this one is off, then one per `LOW_LEVELS`.
+const ID_LOW_OFF: i32 = 20;
+const ID_LOW_LAST: i32 = ID_LOW_OFF + LOW_LEVELS.len() as i32;
 
 /// Posted by the update thread: check finished (`wparam` 1 = asked from the menu).
 const WM_UPDATE_CHECKED: u32 = WM_APP + 2;
@@ -64,7 +68,6 @@ struct Slot {
     /// Fingerprint of what's currently shown, to skip redundant redraws.
     shown: Option<String>,
     hicon: HICON,
-    low_warned: bool,
 }
 
 struct App {
@@ -79,6 +82,7 @@ struct App {
     light: bool,
     size: u32,
     updates: Updates,
+    notifier: Notifier,
     balloons: Queue,
 }
 
@@ -106,7 +110,7 @@ pub fn run(shared: Arc<Shared>, mic: Arc<Mutex<MicState>>) {
         let hwnd = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), hinst, null());
         TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
 
-        let slot = |id| Slot { id, added: false, shown: None, hicon: null_mut(), low_warned: false };
+        let slot = |id| Slot { id, added: false, shown: None, hicon: null_mut() };
         let app = App {
             hwnd,
             shared,
@@ -122,10 +126,11 @@ pub fn run(shared: Arc<Shared>, mic: Arc<Mutex<MicState>>) {
                 available: Arc::new(Mutex::new(None)),
                 error: Arc::new(Mutex::new(None)),
                 busy: Arc::new(AtomicBool::new(false)),
-                auto: win::update_check_enabled(),
+                auto: win::setting(&win::read_settings(), "check_updates").as_deref() != Some("false"),
                 next_auto: Instant::now() + FIRST_CHECK_AFTER,
                 announced: None,
             },
+            notifier: Notifier::load(),
             balloons: Queue::default(),
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
@@ -246,6 +251,23 @@ fn describe_mic(m: &MicState) -> String {
     format!("{}: {}", m.name, state)
 }
 
+unsafe fn notifications_menu(low: Option<u8>, charged: bool) -> HMENU {
+    let m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, ID_LOW_OFF as usize, wide("Low battery: off").as_ptr());
+    let mut current = ID_LOW_OFF;
+    for (id, level) in (ID_LOW_OFF + 1..).zip(LOW_LEVELS) {
+        AppendMenuW(m, MF_STRING, id as usize, wide(&format!("Low battery: {level}%")).as_ptr());
+        if low == Some(level) {
+            current = id;
+        }
+    }
+    CheckMenuRadioItem(m, ID_LOW_OFF as u32, ID_LOW_LAST as u32, current as u32, MF_BYCOMMAND);
+    AppendMenuW(m, MF_SEPARATOR, 0, null());
+    let check = if charged { MF_CHECKED } else { MF_UNCHECKED };
+    AppendMenuW(m, MF_STRING | check, ID_CHARGED as usize, wide("Mouse charged").as_ptr());
+    m
+}
+
 unsafe fn show_menu(hwnd: HWND) {
     let Some(lines) = with_app(|a| a.menu_lines()) else { return };
     let m = CreatePopupMenu();
@@ -264,6 +286,8 @@ unsafe fn show_menu(hwnd: HWND) {
     AppendMenuW(m, MF_STRING, ID_REFRESH as usize, wide("Refresh now").as_ptr());
     let check = if win::autostart_enabled() { MF_CHECKED } else { MF_UNCHECKED };
     AppendMenuW(m, MF_STRING | check, ID_STARTUP as usize, wide("Start with Windows").as_ptr());
+    let (low, charged) = with_app(|a| (a.notifier.low_level, a.notifier.charged)).unwrap_or_default();
+    AppendMenuW(m, MF_POPUP, notifications_menu(low, charged) as usize, wide("Battery notifications").as_ptr());
     let check_label = format!("Check for updates now (v{})", env!("CARGO_PKG_VERSION"));
     AppendMenuW(m, MF_STRING | if busy { MF_GRAYED } else { 0 }, ID_CHECK as usize, wide(&check_label).as_ptr());
     let auto_flag = if auto { MF_CHECKED } else { MF_UNCHECKED };
@@ -298,8 +322,15 @@ unsafe fn show_menu(hwnd: HWND) {
         ID_AUTO_CHECK => {
             with_app(|a| {
                 a.updates.auto = !a.updates.auto;
-                win::set_update_check(a.updates.auto);
+                win::save_setting("check_updates", &a.updates.auto.to_string());
             });
+        }
+        ID_CHARGED => {
+            with_app(|a| a.notifier.set_charged(!a.notifier.charged));
+        }
+        ID_LOW_OFF..=ID_LOW_LAST => {
+            let level = LOW_LEVELS.iter().copied().nth((cmd - ID_LOW_OFF - 1) as usize);
+            with_app(|a| a.notifier.set_low_level(level));
         }
         ID_EXIT => {
             with_app(|a| a.remove_all());
@@ -405,21 +436,11 @@ impl App {
             }
         }
 
-        // Low-battery balloon, once per discharge.
         let Some(r) = r else { return };
-        let slot = &mut self.slots[i];
-        let mut low = None;
-        if let Some(p) = r.percent.filter(|_| !r.stale) {
-            if p <= LOW && !r.charging && !slot.low_warned && slot.added {
-                slot.low_warned = true;
-                low = Some(Balloon { title: "Battery low", text: format!("{} is at {}%", r.name, p), warning: true, slot: i, ..Default::default() });
+        if self.slots[i].added {
+            if let Some(b) = self.notifier.check(&r, i) {
+                self.balloon(b);
             }
-            if r.charging || p > LOW + 5 {
-                slot.low_warned = false;
-            }
-        }
-        if let Some(b) = low {
-            self.balloon(b);
         }
     }
 

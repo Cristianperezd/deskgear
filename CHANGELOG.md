@@ -6,7 +6,17 @@ Versions follow [Semantic Versioning](https://semver.org/) and the format is bas
 
 ## [Unreleased]
 
+### Added
+- **Battery notifications** menu: choose the low battery warning level (off, 10, 15, 20 or 30%;
+  15% by default). The choice is kept in `settings.txt`.
+- Optional **Mouse charged** notification when the mouse reports 100% after charging, off by
+  default. The headset has none, because its percentage is too high while plugged in and it
+  doesn't report when it is full.
+
 ### Changed
+- The low battery warning is shown once per discharge, also across restarts and short stays on
+  the charger. What was already shown is kept in `notified.txt` next to the exe. After
+  unplugging the headset it waits until the value has settled.
 - While the microphone is idle, deskgear checks for active sessions once a second and
   skips the ten peak and mute checks per second used during calls.
 
