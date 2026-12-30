@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Registry::*;
-use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
+use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, SystemParametersInfoW, HICON, ICONINFO, SPI_GETMESSAGEDURATION};
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -16,6 +16,13 @@ pub fn fill(dst: &mut [u16], s: &str) {
     for (i, c) in s.encode_utf16().take(dst.len() - 1).enumerate() {
         dst[i] = c;
     }
+}
+
+/// How long Windows keeps a notification on screen (5 s unless changed in Accessibility).
+pub fn notification_time() -> std::time::Duration {
+    let mut secs = 0u32;
+    unsafe { SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, &mut secs as *mut u32 as *mut c_void, 0) };
+    std::time::Duration::from_secs(secs.clamp(5, 300) as u64)
 }
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";

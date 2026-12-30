@@ -7,6 +7,7 @@ mod devices;
 mod icon;
 mod log;
 mod mic;
+mod notify;
 mod tray;
 mod update;
 mod win;

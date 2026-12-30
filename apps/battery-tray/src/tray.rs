@@ -5,6 +5,7 @@ use crate::bluetooth;
 use crate::devices::{Reading, Shared};
 use crate::icon::{self, Kind, LOW};
 use crate::mic::MicState;
+use crate::notify::{Balloon, Queue};
 use crate::update::{self, format_version, Release};
 use crate::win::{self, fill, wide};
 use ab_glyph::FontVec;
@@ -78,6 +79,7 @@ struct App {
     light: bool,
     size: u32,
     updates: Updates,
+    balloons: Queue,
 }
 
 /// State of the update check, shared with its background thread.
@@ -124,6 +126,7 @@ pub fn run(shared: Arc<Shared>, mic: Arc<Mutex<MicState>>) {
                 next_auto: Instant::now() + FIRST_CHECK_AFTER,
                 announced: None,
             },
+            balloons: Queue::default(),
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
         SetTimer(hwnd, TIMER_SLOW, 1000, None);
@@ -158,7 +161,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     with_app(|a| a.refresh());
                 }
                 NIN_BALLOONUSERCLICK => {
-                    if let Some(Some(r)) = with_app(|a| a.updates.available.lock().unwrap().clone()) {
+                    let release = with_app(|a| if a.balloons.offers_update() { a.updates.available.lock().unwrap().clone() } else { None });
+                    if let Some(Some(r)) = release {
                         confirm_update(hwnd, r);
                     }
                 }
@@ -177,7 +181,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             with_app(|a| {
                 let e = a.updates.error.lock().unwrap().take().unwrap_or_default();
-                a.balloon("Update failed", &e, false);
+                a.balloon(Balloon { title: "Update failed", text: e, warning: true, ..Default::default() });
             });
             0
         }
@@ -318,6 +322,7 @@ impl App {
         self.light = win::taskbar_is_light();
         self.size = icon_size();
         self.update();
+        self.show_next_balloon();
     }
 
     fn refresh(&mut self) {
@@ -402,20 +407,19 @@ impl App {
 
         // Low-battery balloon, once per discharge.
         let Some(r) = r else { return };
-        let (hwnd, slot) = (self.hwnd, &mut self.slots[i]);
+        let slot = &mut self.slots[i];
+        let mut low = None;
         if let Some(p) = r.percent.filter(|_| !r.stale) {
             if p <= LOW && !r.charging && !slot.low_warned && slot.added {
                 slot.low_warned = true;
-                let mut b = base_nid(hwnd, slot.id);
-                b.uFlags = NIF_INFO;
-                b.dwInfoFlags = NIIF_WARNING;
-                fill(&mut b.szInfoTitle, "Battery low");
-                fill(&mut b.szInfo, &format!("{} is at {}%", r.name, p));
-                unsafe { Shell_NotifyIconW(NIM_MODIFY, &b) };
+                low = Some(Balloon { title: "Battery low", text: format!("{} is at {}%", r.name, p), warning: true, slot: i, ..Default::default() });
             }
             if r.charging || p > LOW + 5 {
                 slot.low_warned = false;
             }
+        }
+        if let Some(b) = low {
+            self.balloon(b);
         }
     }
 
@@ -472,29 +476,37 @@ impl App {
         let error = self.updates.error.lock().unwrap().take();
         let available = self.updates.available.lock().unwrap().clone();
         match (available, error) {
-            (_, Some(e)) if manual => self.balloon("Could not check for updates", &e, false),
+            (_, Some(e)) if manual => self.balloon(Balloon { title: "Could not check for updates", text: e, warning: true, ..Default::default() }),
             (Some(r), _) if manual || self.updates.announced != Some(r.version) => {
                 self.updates.announced = Some(r.version);
                 let text = format!("Version {} is available. Click here, or use the menu, to update.", format_version(r.version));
-                self.balloon("deskgear update", &text, true);
+                self.balloon(Balloon { title: "deskgear update", text, offers_update: true, ..Default::default() });
             }
             (None, None) if manual => {
                 let text = format!("deskgear {} is the latest version.", env!("CARGO_PKG_VERSION"));
-                self.balloon("Up to date", &text, true);
+                self.balloon(Balloon { title: "Up to date", text, ..Default::default() });
             }
             _ => {}
         }
     }
 
-    /// Shows a notification on the first visible icon (there must be one to anchor it).
-    fn balloon(&mut self, title: &str, text: &str, info: bool) {
-        let hwnd = self.hwnd;
-        let Some(slot) = self.slots.iter().find(|s| s.added) else { return };
-        let mut b = base_nid(hwnd, slot.id);
+    /// Queues a notification: Windows replaces the one on screen when another arrives.
+    fn balloon(&mut self, b: Balloon) {
+        self.balloons.push(b);
+        self.show_next_balloon();
+    }
+
+    /// Shows the next queued notification once the previous one has had its time, on its
+    /// device's icon or else the first visible one (there must be one to anchor it).
+    fn show_next_balloon(&mut self) {
+        let Some(visible) = self.slots.iter().position(|s| s.added) else { return };
+        let Some(next) = self.balloons.next(Instant::now(), win::notification_time()) else { return };
+        let slot = if self.slots[next.slot].added { next.slot } else { visible };
+        let mut b = base_nid(self.hwnd, self.slots[slot].id);
         b.uFlags = NIF_INFO;
-        b.dwInfoFlags = if info { NIIF_INFO } else { NIIF_WARNING };
-        fill(&mut b.szInfoTitle, title);
-        fill(&mut b.szInfo, text);
+        b.dwInfoFlags = if next.warning { NIIF_WARNING } else { NIIF_INFO };
+        fill(&mut b.szInfoTitle, next.title);
+        fill(&mut b.szInfo, &next.text);
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &b) };
     }
 
